@@ -6,3 +6,4 @@ logs/*.log
 artifacts/*.pkl
 data/raw/
 *.csv
+.env

@@ -1,0 +1,41 @@
+symbols:
+  - BTC-USD
+  - ETH-USD
+
+timeframe: "5m"
+htf_timeframe: "1h"
+lookback: 300
+regime_n: 3
+regime_refit_bars: 100
+
+risk_per_trade: 0.01
+max_leverage: 3.0
+position_size_pct: 0.10
+max_daily_loss: 0.05
+
+atr_sl_mult: 1.2
+atr_tp_mult: 1.8
+trailing_stop: true
+breakeven_r: 1.0
+trade_cooldown_bars: 3
+corr_guard: true
+session_filter: true
+
+mode: "paper"
+paper_balance: 10000.0
+max_position_usd: 50.0
+enable_trading: true
+poll_interval: 30
+retrain_interval_hours: 24
+events_filter: true
+max_hold_bars: 15
+
+# Regime gate: only generate signals in these market regimes
+# Removes trending_up (20% WR), trending_down (21%), mean_reverting (0%)
+regime_gate:
+  - high_vol_bear
+  - high_vol_bull
+
+# Fixed TP as % of entry price (0 = use ATR-based TP)
+# 0.003 = 0.3% — reachable in a single 5m bar; ATR-based TP was almost never hit
+fixed_tp_pct: 0.003

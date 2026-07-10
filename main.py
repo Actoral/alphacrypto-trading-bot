@@ -1,54 +1,31 @@
-"""
-Main Entry Point - Crypto Quant System
-"""
-import os
+import asyncio
+import signal
 import sys
-from pathlib import Path
-import logging
+from quant_engine import QuantEngine, CONFIG
 
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s | %(levelname)s | %(message)s',
-    handlers=[
-        logging.StreamHandler(sys.stdout),
-        logging.FileHandler('logs/quant_system.log', mode='a')
-    ]
-)
-logger = logging.getLogger(__name__)
+engine = QuantEngine()
 
+def handle_shutdown(signum, frame):
+    print("\n[Main] Shutdown signal received")
+    engine.running = False
+    sys.exit(0)
 
-def main():
-    print("=" * 80)
-    print("🚀 CRYPTO QUANT SYSTEM - INSTITUTIONAL ENGINE")
-    print("=" * 80)
-    print()
-
-    # Create project directories
-    directories = ["data", "models", "logs", "artifacts", "data/raw", "data/processed"]
-    for d in directories:
-        Path(d).mkdir(parents=True, exist_ok=True)
-        logger.info(f"Directory ready: {d}")
-
-    logger.info("Starting full quant pipeline...")
-
-    try:
-        # Import and run the main engine
-        import quant_engine
-        quant_engine.main()
-        
-    except ModuleNotFoundError:
-        logger.error("❌ 'quant_engine.py' not found! You need to create it.")
-        print("💡 Please create 'quant_engine.py' in the same folder.")
-        
-    except Exception as e:
-        logger.error(f"❌ Critical error in pipeline: {e}", exc_info=True)
-        print(f"❌ Error: {e}")
-        
-    else:
-        logger.info("✅ Pipeline completed successfully!")
-        print("\n✅ Pipeline completed successfully!")
-
+signal.signal(signal.SIGINT, handle_shutdown)
+signal.signal(signal.SIGTERM, handle_shutdown)
 
 if __name__ == "__main__":
-    main()
+    print("=" * 60)
+    print("🚀 CRYPTO QUANT SYSTEM - INSTITUTIONAL ENGINE")
+    print("=" * 60)
+    print(f"[Main] Mode: {CONFIG.MODE}")
+    print(f"[Main] Symbols: {CONFIG.SYMBOLS}")
+    print(f"[Main] Trading enabled: {CONFIG.ENABLE_TRADING}")
+    print(f"[Main] Paper balance: ${CONFIG.PAPER_BALANCE}")
+    print("=" * 60)
+
+    try:
+        asyncio.run(engine.run())
+    except KeyboardInterrupt:
+        print("[Main] Exited cleanly")
+    except Exception as e:
+        print(f"❌ Error: {e}")

@@ -1,73 +1,129 @@
-import xgboost as xgb
-from sklearn.model_selection import RandomizedSearchCV, train_test_split
+"""
+Train a LightGBM classifier on BTC-USD + ETH-USD + GC=F (5m bars).
+Label: 1 if next-6-bar (30min) return > 0.2%, else 0.
+Uses DataPipeline and ML_FEATURE_COLS from quant_engine to guarantee
+feature names and computation match the live inference path exactly.
+
+Usage:
+    python models/train_model.py
+"""
+
+import os
+import sys
 import pickle
+import warnings
+
 import numpy as np
+import pandas as pd
+import yfinance as yf
+from lightgbm import LGBMClassifier
+from sklearn.model_selection import TimeSeriesSplit
+from sklearn.metrics import roc_auc_score, classification_report
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
 
-# ============================
-# 1. Load your existing model (optional)
-# ============================
-with open('your_model.pkl', 'rb') as f:   # or whatever your file is called
-    model = pickle.load(f)
+warnings.filterwarnings("ignore")
 
-# ============================
-# 2. Prepare your data
-# ============================
-# X = your features (pandas DataFrame or numpy array)
-# y = your target (0 or 1)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from quant_engine import DataPipeline, ML_FEATURE_COLS
 
-X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+SYMBOLS = ["BTC-USD", "ETH-USD"]
+TIMEFRAME = "5m"
+FORWARD_BARS = 6        # 6 x 5m = 30-minute forward return
+RETURN_THRESHOLD = 0.005
+ARTIFACTS_DIR = os.path.join(os.path.dirname(__file__), "..", "artifacts")
 
-# ============================
-# 3. Define the parameter grid
-# ============================
-param_grid = {
-    'n_estimators': [300, 500, 800],
-    'max_depth': [4, 6, 8, 10],
-    'learning_rate': [0.05, 0.08, 0.1],
-    'subsample': [0.7, 0.8, 0.9],
-    'colsample_bytree': [0.7, 0.8, 0.9],
-    'min_child_weight': [1, 3, 5]
-}
+_pipeline = DataPipeline()
 
-# ============================
-# 4. Create base model
-# ============================
-xgb_model = xgb.XGBClassifier(
-    objective='binary:logistic',
-    eval_metric='auc',           # or 'logloss'
-    random_state=42,
-    n_jobs=-1
-)
 
-# ============================
-# 5. Hyperparameter Tuning (This is where param_grid is used)
-# ============================
-random_search = RandomizedSearchCV(
-    estimator=xgb_model,
-    param_distributions=param_grid,
-    n_iter=30,                    # Try 30 random combinations (good balance)
-    scoring='roc_auc',            # Change to 'accuracy' if you prefer
-    cv=5,                         # 5-fold cross validation
-    verbose=2,
-    random_state=42,
-    n_jobs=-1
-)
+def fetch_and_engineer(symbol: str) -> pd.DataFrame:
+    df = _pipeline.fetch(symbol, period="60d", interval=TIMEFRAME)
+    if df.empty:
+        return df
+    df = _pipeline.engineer_features(df)
+    # Add forward-return label (not part of live features)
+    fwd = df['Close'].pct_change(FORWARD_BARS).shift(-FORWARD_BARS)
+    df["label"] = (fwd > RETURN_THRESHOLD).astype(int)
+    return df.dropna()
 
-# Fit the model
-random_search.fit(X_train, y_train)
 
-# ============================
-# 6. Results
-# ============================
-print("Best parameters found:")
-print(random_search.best_params_)
+def build_dataset():
+    frames = []
+    for sym in SYMBOLS:
+        print(f"  Fetching {sym}...")
+        df = fetch_and_engineer(sym)
+        if df.empty:
+            print(f"  WARNING: no data for {sym}, skipping")
+            continue
+        frames.append(df)
+    combined = pd.concat(frames).sort_index()
+    missing = [c for c in ML_FEATURE_COLS if c not in combined.columns]
+    if missing:
+        raise ValueError(f"Missing ML features in training data: {missing}")
+    X = combined[ML_FEATURE_COLS].values
+    y = combined["label"].values
+    return X, y
 
-print("\nBest AUC score:")
-print(random_search.best_score_)
 
-# Best model
-best_model = random_search.best_estimator_
+def train(X: np.ndarray, y: np.ndarray) -> Pipeline:
+    tscv = TimeSeriesSplit(n_splits=5)
+    aucs = []
 
-# Save the best model
-with open('best_xgboost_model.pkl', 'wb') as f:
-    pickle.dump(best_model, f)
+    model = Pipeline([
+        ("scaler", StandardScaler()),
+        ("clf", LGBMClassifier(
+            n_estimators=300,
+            max_depth=5,
+            learning_rate=0.05,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            min_child_samples=20,
+            class_weight="balanced",
+            random_state=42,
+            n_jobs=-1,
+            verbose=-1,
+        )),
+    ])
+
+    for fold, (train_idx, val_idx) in enumerate(tscv.split(X)):
+        model.fit(X[train_idx], y[train_idx])
+        probs = model.predict_proba(X[val_idx])[:, 1]
+        auc = roc_auc_score(y[val_idx], probs)
+        aucs.append(auc)
+        print(f"  Fold {fold+1}: AUC={auc:.4f}")
+
+    print(f"\n  Mean AUC: {np.mean(aucs):.4f} (+/- {np.std(aucs):.4f})")
+
+    model.fit(X, y)
+    preds = model.predict(X)
+    print("\n  Final model (train set):")
+    print(classification_report(y, preds, target_names=["hold", "buy"], zero_division=0))
+    return model
+
+
+def main():
+    print("=" * 50)
+    print("  TRAINING MODEL v1  [SCALPER]")
+    print(f"  Symbols : {SYMBOLS}")
+    print(f"  Timeframe: {TIMEFRAME} | fwd {FORWARD_BARS} bars ({FORWARD_BARS*5}min) > {RETURN_THRESHOLD*100:.1f}%")
+    print(f"  Features : {ML_FEATURE_COLS}")
+    print("=" * 50)
+
+    print("\n[1/3] Fetching & engineering features...")
+    X, y = build_dataset()
+    print(f"  Dataset: {len(X)} rows | {len(ML_FEATURE_COLS)} features | buy rate: {y.mean():.1%}")
+
+    print("\n[2/3] Training LightGBM with time-series CV...")
+    model = train(X, y)
+
+    print("\n[3/3] Saving model...")
+    os.makedirs(ARTIFACTS_DIR, exist_ok=True)
+    out_path = os.path.join(ARTIFACTS_DIR, "model_v1.pkl")
+    with open(out_path, "wb") as f:
+        pickle.dump(model, f)
+    print(f"  Saved -> {out_path}")
+    print("\nDone.")
+
+
+if __name__ == "__main__":
+    main()
