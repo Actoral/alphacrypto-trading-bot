@@ -2,8 +2,9 @@ venv/
 __pycache__/
 *.pyc
 .DS_Store
-logs/*.log
-artifacts/*.pkl
-data/raw/
+logs/
+*.log
+artifacts/
+data/
 *.csv
 .env
