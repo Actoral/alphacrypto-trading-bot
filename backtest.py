@@ -10,19 +10,24 @@ Cost models (applied per side, independently on entry AND exit):
 HTF bias is computed strictly from bars closed BEFORE the current bar (shift=1)
 to avoid lookahead.
 
-Combined experiment (loosen gate + TP grid + holdout):
-    python backtest.py --tp-grid --walk-forward --loose-gate --mode futures --allow-shorts
+Time-sensitive parameters are auto-scaled per timeframe (see _scale_config):
+  5m : MAX_HOLD=15 bars (75 min) | REFIT=100 bars (8h) | TP=0.3% fixed
+  1h : MAX_HOLD=24 bars (1 day)  | REFIT=72 bars (3d)  | TP=ATR-based (fixed % too small vs costs)
 
-Rules for a config to count:
-  - 30+ combined OOS trades across all symbols
-  - Majority of OOS windows are positive
-  Winner gets ONE SHOT on the held-out month.
+Combined experiment (TP grid × walk-forward with holdout):
+    python backtest.py --tp-grid --walk-forward --holdout-days 42 --timeframe 1h --months 12 --mode spot
+
+Stopping rule (pre-registered):
+  - Walk-forward OOS only. Full-sample results don't count.
+  - 30+ combined OOS trades across all symbols.
+  - Majority of non-empty windows positive.
+  - Holdout (6 weeks for 1h) opened exactly once for the winner. If it fails, the verdict is final.
 
 Usage:
     python backtest.py [--months 2] [--mode spot|futures] [--allow-shorts]
     python backtest.py --walk-forward [--mode futures --allow-shorts]
     python backtest.py --tp-grid
-    python backtest.py --tp-grid --walk-forward --loose-gate --holdout-days 14
+    python backtest.py --tp-grid --walk-forward --holdout-days 42 --timeframe 1h --months 12
     python backtest.py --timeframe 1h --months 12 --mode spot
 """
 
@@ -66,6 +71,25 @@ TP_MODES = ["fixed_0.3", "fixed_0.5", "fixed_0.8", "fixed_1.0", "fixed_1.5",
             "atr_1.0", "atr_1.5", "atr_2.0"]
 
 
+def _scale_config(config, timeframe: str):
+    """
+    Return a config copy with time-sensitive parameters rescaled for the timeframe.
+    Prevents 5m-tuned values from silently corrupting 1h results.
+
+    Decisions:
+      MAX_HOLD_BARS  5m=15 (75 min)   1h=24 (1 calendar day)
+      REGIME_REFIT   5m=100 (8h)      1h=72 (3 calendar days)
+      FIXED_TP_PCT   5m=0.3%          1h=0.0 → forces ATR-based TP (0.3% < RT cost at 1h)
+    """
+    import copy
+    c = copy.copy(config)
+    if timeframe == "1h":
+        c.MAX_HOLD_BARS      = 24    # 1 calendar day
+        c.REGIME_REFIT_BARS  = 72    # refit every 3 calendar days
+        c.FIXED_TP_PCT       = 0.0   # ATR-based only — fixed % too small vs 28 bps RT
+    return c
+
+
 def load_model():
     path = os.path.join(os.path.dirname(__file__), "artifacts", "model_v1.pkl")
     if not os.path.exists(path):
@@ -104,7 +128,7 @@ def _build_htf_series(df: pd.DataFrame, timeframe: str = "5m") -> pd.Series:
     return pd.Series([_label(t) for t in idx], index=df.index)
 
 
-def _tp_distance(price: float, atr: float, tp_mode: str) -> float:
+def _tp_distance(price: float, atr: float, tp_mode: str, fixed_tp_pct: float = FIXED_TP_PCT) -> float:
     if tp_mode == "fixed_0.3":  return price * 0.003
     if tp_mode == "fixed_0.5":  return price * 0.005
     if tp_mode == "fixed_0.8":  return price * 0.008
@@ -113,7 +137,7 @@ def _tp_distance(price: float, atr: float, tp_mode: str) -> float:
     if tp_mode == "atr_1.0":    return atr * 1.0
     if tp_mode == "atr_1.5":    return atr * 1.5
     if tp_mode == "atr_2.0":    return atr * 2.0
-    return (price * FIXED_TP_PCT) if FIXED_TP_PCT > 0 else (atr * ATR_TP_MULT)
+    return (price * fixed_tp_pct) if fixed_tp_pct > 0 else (atr * ATR_TP_MULT)
 
 
 def simulate(df: pd.DataFrame, symbol: str, model, config,
@@ -129,6 +153,7 @@ def simulate(df: pd.DataFrame, symbol: str, model, config,
     loose_gate=True expands the regime gate to include trending_up/trending_down
     at a higher signal score threshold (0.65) while keeping high_vol_* at 0.55.
     """
+    config    = _scale_config(config, timeframe)
     cost      = COSTS[mode]
     cost_side = cost["fee"] + cost["slippage"] + cost["spread"]
     funding   = FUNDING_PCT_PER_BAR.get(timeframe, 0.0)
@@ -272,7 +297,7 @@ def simulate(df: pd.DataFrame, symbol: str, model, config,
             continue
 
         atr   = float(bar.get('atr', price * 0.003))
-        tp_d  = _tp_distance(price, atr, tp_mode)
+        tp_d  = _tp_distance(price, atr, tp_mode, fixed_tp_pct=config.FIXED_TP_PCT)
         sl_d  = atr * ATR_SL_MULT
 
         qty = min(equity * config.RISK_PER_TRADE / sl_d,
@@ -474,6 +499,7 @@ def walk_forward_tp_grid(data: dict, model, config, mode: str,
 
     for tp_mode in TP_MODES:
         all_oos = []
+        all_evs = []
         for sym, df in data.items():
             res = walk_forward_validate(
                 df, sym, model, config,
@@ -483,32 +509,20 @@ def walk_forward_tp_grid(data: dict, model, config, mode: str,
                 verbose=False,
             )
             all_oos.extend(res["oos_trades"])
-            windows = res["windows"]
+            all_evs += [r[5] for r in res["windows"] if r[5] == r[5]]
 
         t = pd.DataFrame(all_oos)
         if t.empty:
             summary.append((tp_mode, 0, float('nan'), float('nan'), 0, 0, "—", False))
             continue
 
-        n          = len(t)
-        ev         = t['pnl'].mean()
-        wr         = (t['pnl'] > 0).mean()
-        exits      = _exit_breakdown(t)
-        # Count positive windows across all symbols
-        all_evs    = []
-        for sym, df in data.items():
-            res2 = walk_forward_validate(
-                df, sym, model, config,
-                mode=mode, allow_shorts=allow_shorts, timeframe=timeframe,
-                loose_gate=loose_gate, tp_mode=tp_mode,
-                train_bars=train_bars, test_bars=test_bars,
-                verbose=False,
-            )
-            all_evs += [r[5] for r in res2["windows"] if r[5] == r[5]]
-
-        win_w   = sum(e > 0 for e in all_evs)
-        total_w = len(all_evs)
-        majority = (win_w / total_w) > 0.5 if total_w > 0 else False
+        n         = len(t)
+        ev        = t['pnl'].mean()
+        wr        = (t['pnl'] > 0).mean()
+        exits     = _exit_breakdown(t)
+        win_w     = sum(e > 0 for e in all_evs)
+        total_w   = len(all_evs)
+        majority  = (win_w / total_w) > 0.5 if total_w > 0 else False
         qualifies = n >= min_oos_trades and majority
 
         summary.append((tp_mode, n, ev, wr, win_w, total_w, exits, qualifies))
@@ -576,6 +590,10 @@ def main():
     gate_label = (list(CONFIG.REGIME_GATE) + ["trending_up", "trending_down"]
                   if args.loose_gate else CONFIG.REGIME_GATE)
     print(f"  Regime gate: {gate_label}")
+    scaled = _scale_config(CONFIG, args.timeframe)
+    print(f"  Max hold   : {scaled.MAX_HOLD_BARS} bars  |  "
+          f"Refit: {scaled.REGIME_REFIT_BARS} bars  |  "
+          f"TP default: {'ATR-based' if scaled.FIXED_TP_PCT == 0 else f'{scaled.FIXED_TP_PCT*100:.1f}%'}")
     print("=" * 62)
 
     print("\n[1] Loading ML model...")
@@ -610,7 +628,8 @@ def main():
 
     # ── Combined TP grid × walk-forward ────────────────────────────────────────
     if args.tp_grid and args.walk_forward:
-        holdout_days  = args.holdout_days if args.holdout_days > 0 else (14 if args.timeframe == "5m" else 30)
+        # Default holdout: 14d for 5m (data-limited), 42d (6 weeks) for 1h
+        holdout_days  = args.holdout_days if args.holdout_days > 0 else (14 if args.timeframe == "5m" else 42)
         holdout_bars  = holdout_days * 24 * bars_per_hour
 
         # 5m: 14d train / 7d test to fit in 55d window; 1h: 30d/14d

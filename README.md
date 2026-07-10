@@ -21,9 +21,10 @@ A complete quantitative trading research framework for crypto — honest cost mo
 - *Original 64% WR short edge* — artifact of the old `RegimeDetector`, which relabeled HMM states arbitrarily on every refit. State 0 silently changed meaning between fits, producing phantom regime consistency. `StableRegimeHMM` (deterministic state labeling by volatility rank) corrected this; the edge evaporated.
 - *TP geometry* — the 0.3% fixed TP against a 1.2×ATR stop-loss requires ~73% WR to break even. Nothing measured came close. Widening TP to 1.5% produced 0% hit rate on 5m bars — the SL fires before the target is reached, because typical 5m moves are smaller than the ATR-implied range. The timeframe is the mismatch, not the multiplier.
 - *Signal drought* — with the stable HMM's correct (conservative) classification, the gated regimes occur ~1 trade/month per symbol. 22 OOS trades in 6 weeks of search data is insufficient to distinguish edge from noise.
-- *Walk-forward confirmation* — no TP configuration produced a majority of positive OOS windows with 30+ combined trades. The holdout was never unlocked because nothing qualified.
+- *Walk-forward confirmation (5m)* — no TP configuration produced a majority of positive OOS windows with 30+ combined trades. The holdout was never unlocked because nothing qualified.
+- *1h bars* — also tested against the same framework with time-sensitive params rescaled (MAX_HOLD=24 bars, REFIT=72 bars, ATR-based TP). At 1h, fixed TPs become reachable (0.3% hits 67% of the time vs 5% at 5m), but R:R remains broken: 0.3% TP against a 1.2×ATR SL requires ~77% WR; measured WR is 67%. ATR-based targets hit 27% with 36% WR, still below the ~55% breakeven at 1:1 R:R. Sample drought persists (10–12 OOS trades in 9 months). No config qualified. Holdout never unlocked.
 
-**One-line verdict:** No demonstrable edge on 5m bars with RSI/MACD-family signals at honest costs, any configuration tested.
+**One-line verdict:** No demonstrable edge at 5m or 1h with RSI/MACD-family signals at honest costs, any configuration tested.
 
 **What this project is not:** a failure. The infrastructure is correct and reusable.
 
