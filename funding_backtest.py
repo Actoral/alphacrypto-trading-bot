@@ -43,8 +43,16 @@ Z_THRESHOLDS  = [-1.5, -2.0, -2.5]
 EXIT_MODES    = ["atr_tp_1.5", "atr_tp_2.0", "atr_tp_2.5", "trail_1.5", "trail_2.0"]
 
 SYMBOL_MAP = {
-    "BTC": ("BTC-USD",          "data/funding/btc_funding.csv"),
-    "ETH": ("ETH-USD",          "data/funding/eth_funding.csv"),
+    "BTC": {
+        "yf":      "BTC-USD",
+        "funding": "data/funding/btc_funding.csv",
+        "prices":  "data/prices/btc_1h.csv",    # full history via fetch_prices.py
+    },
+    "ETH": {
+        "yf":      "ETH-USD",
+        "funding": "data/funding/eth_funding.csv",
+        "prices":  "data/prices/eth_1h.csv",
+    },
 }
 
 
@@ -56,15 +64,29 @@ def load_funding(path: str) -> pd.DataFrame:
     return df.sort_values("timestamp").reset_index(drop=True)
 
 
-def load_price_bars(yf_symbol: str, period: str = "730d") -> pd.DataFrame:
-    dp  = DataPipeline()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        raw = dp.fetch(yf_symbol, period=period, interval="1h")
-    if raw.empty:
-        raise RuntimeError(f"No price data for {yf_symbol}")
-    df = dp.engineer_features(raw)
-    # Normalise index to UTC
+def load_price_bars(sym_cfg: dict) -> pd.DataFrame:
+    """
+    Load 1h OHLCV bars. Prefers the full-history CSV from fetch_prices.py.
+    Hard-fails if that CSV is missing — a silent yfinance fallback would
+    silently cap at 730 days and miss the 2021-2022 episodes that are the
+    ground truth for this hypothesis.
+    """
+    price_path = sym_cfg["prices"]
+    if not os.path.exists(price_path):
+        raise RuntimeError(
+            f"\n  MISSING: {price_path}\n"
+            f"  Run:  python fetch_prices.py\n"
+            f"  (yfinance fallback is intentionally disabled — it caps at 730 days\n"
+            f"   and silently omits May 2021, LUNA May 2022, and FTX Nov 2022.)"
+        )
+
+    df = pd.read_csv(price_path)
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    df = df.set_index("timestamp").sort_index()
+
+    # engineer_features expects standard OHLCV column names; CSV already has them
+    dp = DataPipeline()
+    df = dp.engineer_features(df)
     if df.index.tz is None:
         df.index = df.index.tz_localize("UTC")
     else:
@@ -388,13 +410,12 @@ def main():
         if sym not in SYMBOL_MAP:
             print(f"  Unknown symbol {sym} — skipping")
             continue
-        yf_sym, fund_path = SYMBOL_MAP[sym]
+        sym_cfg   = SYMBOL_MAP[sym]
+        fund_path = sym_cfg["funding"]
 
         if not os.path.exists(fund_path):
             print(f"\n  MISSING: {fund_path}")
-            print(f"  Run:  python fetch_funding.py")
-            print(f"  (Binance geo-restriction blocks this environment — "
-                  f"run on your local machine.)")
+            print(f"  Run:  python fetch_funding.py  (locally — Binance is geo-restricted here)")
             sys.exit(1)
 
         print(f"\n  ── {sym} ──")
@@ -406,12 +427,12 @@ def main():
               f"min {funding['funding_rate'].min():+.6f}  "
               f"max {funding['funding_rate'].max():+.6f}")
 
-        bars = load_price_bars(yf_sym, period="730d")
-        print(f"  Price bars: {len(bars)} 1h bars  "
+        bars = load_price_bars(sym_cfg)   # full history — hard-fails if CSV missing
+        print(f"  Price bars: {len(bars):,} 1h bars  "
               f"[{bars.index[0].date()} → {bars.index[-1].date()}]")
 
-        feats    = build_funding_features(bars, funding)
-        n_extreme = {z: (entry_signal(feats, z)).sum() for z in Z_THRESHOLDS}
+        feats     = build_funding_features(bars, funding)
+        n_extreme = {z: int(entry_signal(feats, z).sum()) for z in Z_THRESHOLDS}
         print(f"  Extreme events: " +
               "  ".join(f"z≤{z}: {n}" for z, n in n_extreme.items()))
 
