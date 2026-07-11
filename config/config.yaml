@@ -25,6 +25,7 @@ mode: "paper"
 paper_balance: 10000.0
 max_position_usd: 50.0
 # PARKED (2026-07-11): no validated edge — keep false until a hypothesis qualifies.
+# Paper fills require enable_trading: true AND mode: paper (still not live capital).
 enable_trading: false
 poll_interval: 30
 retrain_interval_hours: 24
@@ -33,6 +34,22 @@ max_hold_bars: 15
 
 # Non-alpha product (RESEARCH_MEMO.md §6)
 research_parked: true
+
+# ── Live / paper trading infrastructure ─────────────────────────────────────
+# H1–H4 are falsified. Arming live is infrastructure readiness, not edge.
+trading:
+  venue: paper                 # paper | binance | coinbase
+  # Second lock for real money (mode must also be live + enable_trading true)
+  confirm_live_trading: false
+  # Never set true unless you accept trading while research is parked
+  allow_live_while_parked: false
+  min_notional_usd: 11.0
+  persist_positions: true
+  positions_path: data/positions.json
+  # Prefer coinbase in US — Binance often returns HTTP 451 geo-block
+  # Env for binance: BINANCE_API_KEY, BINANCE_SECRET_KEY
+  # Env for coinbase: COINBASE_API_KEY, COINBASE_API_SECRET
+  #               optional: COINBASE_PASSWORD / COINBASE_PASSPHRASE
 freshness:
   prices_max_age_hours: 6
   funding_max_age_hours: 12

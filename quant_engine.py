@@ -49,6 +49,14 @@ class Config:
     MAX_HOLD_BARS: int = 15
     REGIME_GATE: List[str] = field(default_factory=lambda: ["high_vol_bear", "high_vol_bull"])
     FIXED_TP_PCT: float = 0.003   # 0.3% fixed TP; 0 = use ATR-based TP
+    # Trading infrastructure (see config trading: section)
+    RESEARCH_PARKED: bool = True
+    VENUE: str = "paper"                 # paper | binance | coinbase
+    CONFIRM_LIVE_TRADING: bool = False
+    ALLOW_LIVE_WHILE_PARKED: bool = False
+    MIN_NOTIONAL_USD: float = 11.0
+    PERSIST_POSITIONS: bool = True
+    POSITIONS_PATH: str = "data/positions.json"
 
 def _load_config() -> Config:
     path = os.path.join(os.path.dirname(__file__), "config", "config.yaml")
@@ -56,6 +64,7 @@ def _load_config() -> Config:
         return Config()
     with open(path) as f:
         raw = yaml.safe_load(f) or {}
+    tr = raw.get("trading") or {}
     return Config(
         SYMBOLS=raw.get("symbols", ["BTC-USD", "ETH-USD"]),
         TIMEFRAME=raw.get("timeframe", "5m"),
@@ -84,13 +93,31 @@ def _load_config() -> Config:
         MAX_HOLD_BARS=raw.get("max_hold_bars", 15),
         REGIME_GATE=raw.get("regime_gate", ["high_vol_bear", "high_vol_bull"]),
         FIXED_TP_PCT=raw.get("fixed_tp_pct", 0.003),
+        RESEARCH_PARKED=bool(raw.get("research_parked", True)),
+        VENUE=str(tr.get("venue", "paper")).lower(),
+        CONFIRM_LIVE_TRADING=bool(tr.get("confirm_live_trading", False)),
+        ALLOW_LIVE_WHILE_PARKED=bool(tr.get("allow_live_while_parked", False)),
+        MIN_NOTIONAL_USD=float(tr.get("min_notional_usd", 11.0)),
+        PERSIST_POSITIONS=bool(tr.get("persist_positions", True)),
+        POSITIONS_PATH=str(tr.get("positions_path", "data/positions.json")),
     )
 
-# Yahoo Finance ticker → Binance spot trading pair
+# Yahoo Finance ticker → exchange spot pairs
 SPOT_SYMBOL_MAP: Dict[str, str] = {
-    "BTC-USD": "BTC/USDT",
+    "BTC-USD": "BTC/USDT",   # binance
     "ETH-USD": "ETH/USDT",
 }
+COINBASE_SYMBOL_MAP: Dict[str, str] = {
+    "BTC-USD": "BTC/USD",
+    "ETH-USD": "ETH/USD",
+}
+
+def _project_dotenv() -> None:
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
+    except Exception:
+        pass
 
 # Assets that move together — don't hold both in the same direction
 CORRELATED_GROUPS: List[List[str]] = [["BTC-USD", "ETH-USD"]]
@@ -854,31 +881,143 @@ class Executor:
         self.config = config
         self.risk = risk
         self.exchange = None
+        self.venue = (config.VENUE or "paper").lower()
         self.paper_balance = config.PAPER_BALANCE
         self._live_equity: float = config.PAPER_BALANCE  # updated each heartbeat in live mode
         self.equity_history: List[Dict] = []
+        if config.PERSIST_POSITIONS:
+            self._load_positions()
+
+    def _positions_path(self) -> str:
+        p = self.config.POSITIONS_PATH
+        if not os.path.isabs(p):
+            p = os.path.join(os.path.dirname(__file__), p)
+        return p
+
+    def _load_positions(self) -> None:
+        path = self._positions_path()
+        if not os.path.exists(path):
+            return
+        try:
+            with open(path) as f:
+                rows = json.load(f)
+            for r in rows:
+                pos = Position(
+                    r["symbol"], r["side"], float(r["qty"]), float(r["entry_price"]),
+                    r.get("timestamp", datetime.utcnow().isoformat()),
+                    stop_loss=float(r.get("stop_loss") or 0),
+                    take_profit=float(r.get("take_profit") or 0),
+                    peak_price=float(r.get("peak_price") or r.get("entry_price") or 0),
+                    bars_open=int(r.get("bars_open", 0)),
+                    partial_done=bool(r.get("partial_done", False)),
+                )
+                self.risk.positions[pos.symbol] = pos
+            if rows:
+                print(f"[Executor] Restored {len(rows)} position(s) from {path}")
+        except Exception as e:
+            print(f"[Executor] Position restore failed: {e}")
+
+    def _save_positions(self) -> None:
+        if not self.config.PERSIST_POSITIONS:
+            return
+        path = self._positions_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        rows = []
+        for p in self.risk.positions.values():
+            rows.append({
+                "symbol": p.symbol, "side": p.side, "qty": p.qty,
+                "entry_price": p.entry_price, "timestamp": p.timestamp,
+                "stop_loss": p.stop_loss, "take_profit": p.take_profit,
+                "peak_price": p.peak_price, "bars_open": p.bars_open,
+                "partial_done": p.partial_done,
+            })
+        with open(path, "w") as f:
+            json.dump(rows, f, indent=2)
+
+    def _assert_live_armed(self) -> None:
+        """Refuse live connect unless all arming locks are open."""
+        if self.config.MODE != "live":
+            return
+        if self.config.RESEARCH_PARKED and not self.config.ALLOW_LIVE_WHILE_PARKED:
+            raise RuntimeError(
+                "[Executor] LIVE blocked: research_parked=true. "
+                "Unpark only after a NEW qualified hypothesis, or set "
+                "trading.allow_live_while_parked (not recommended)."
+            )
+        if not self.config.CONFIRM_LIVE_TRADING:
+            raise RuntimeError(
+                "[Executor] LIVE blocked: set trading.confirm_live_trading: true"
+            )
+        if not self.config.ENABLE_TRADING:
+            raise RuntimeError(
+                "[Executor] LIVE blocked: set enable_trading: true"
+            )
+
+    def _map_symbol(self, symbol: str) -> Optional[str]:
+        if self.venue == "coinbase":
+            return COINBASE_SYMBOL_MAP.get(symbol)
+        return SPOT_SYMBOL_MAP.get(symbol)
 
     async def connect(self):
-        if self.config.MODE == "live":
-            from dotenv import load_dotenv
-            load_dotenv()
-            api_key    = os.getenv("BINANCE_API_KEY")
-            api_secret = os.getenv("BINANCE_SECRET_KEY")
-            if not api_key or not api_secret:
-                raise ValueError(
-                    "[Executor] BINANCE_API_KEY / BINANCE_SECRET_KEY not found in .env — "
-                    "add them before switching to live mode"
-                )
-            self.exchange = ccxt.binance({
-                'apiKey': api_key,
-                'secret': api_secret,
-                'enableRateLimit': True,
-            })
-            await self.exchange.load_markets()
-            print("[Executor] LIVE MODE: Connected to Binance Spot")
-            await self.reconcile_positions()
+        _project_dotenv()
+        mode = self.config.MODE
+        venue = self.venue
+
+        if mode == "paper" or venue == "paper":
+            print("[Executor] PAPER MODE: simulated fills (no exchange orders)")
+            print(f"[Executor] enable_trading={self.config.ENABLE_TRADING} "
+                  f"(false → signals logged only; true → paper fills)")
+            return
+
+        if mode == "live":
+            self._assert_live_armed()
+            if venue == "binance":
+                api_key    = os.getenv("BINANCE_API_KEY")
+                api_secret = os.getenv("BINANCE_SECRET_KEY")
+                if not api_key or not api_secret:
+                    raise ValueError(
+                        "[Executor] BINANCE_API_KEY / BINANCE_SECRET_KEY missing in .env"
+                    )
+                self.exchange = ccxt.binance({
+                    "apiKey": api_key,
+                    "secret": api_secret,
+                    "enableRateLimit": True,
+                    "options": {"defaultType": "spot"},
+                })
+                try:
+                    await self.exchange.load_markets()
+                except Exception as e:
+                    msg = str(e)
+                    if "451" in msg or "restricted location" in msg.lower():
+                        raise RuntimeError(
+                            "[Executor] Binance GEO-BLOCKED from this location (HTTP 451). "
+                            "Set trading.venue: coinbase and Coinbase API keys, or use mode: paper."
+                        ) from e
+                    raise
+                print("[Executor] LIVE MODE: Connected to Binance Spot")
+                await self.reconcile_positions()
+            elif venue == "coinbase":
+                api_key = os.getenv("COINBASE_API_KEY")
+                api_secret = os.getenv("COINBASE_API_SECRET")
+                if not api_key or not api_secret:
+                    raise ValueError(
+                        "[Executor] COINBASE_API_KEY / COINBASE_API_SECRET missing in .env"
+                    )
+                password = os.getenv("COINBASE_PASSWORD") or os.getenv("COINBASE_PASSPHRASE") or ""
+                klass = getattr(ccxt, "coinbaseadvanced", None) or ccxt.coinbase
+                self.exchange = klass({
+                    "apiKey": api_key,
+                    "secret": api_secret,
+                    "password": password,
+                    "enableRateLimit": True,
+                })
+                await self.exchange.load_markets()
+                print(f"[Executor] LIVE MODE: Connected to Coinbase ({klass.__name__})")
+                await self.reconcile_positions()
+            else:
+                raise ValueError(f"[Executor] Unknown venue {venue!r} for live mode")
         else:
-            print("[Executor] PAPER MODE: No live exchange connection")
+            print(f"[Executor] MODE={mode} VENUE={venue} — no live connection")
 
     async def reconcile_positions(self):
         """On startup, sync engine state with actual Binance spot balances."""
@@ -930,7 +1069,7 @@ class Executor:
         sl_dist   = atr * self.config.ATR_SL_MULT
         tp_dist   = (price * self.config.FIXED_TP_PCT) if self.config.FIXED_TP_PCT > 0 else (atr * self.config.ATR_TP_MULT)
         max_notional = min(equity * self.config.POSITION_SIZE_PCT, self.config.MAX_POSITION_USD)
-        min_notional = 11.0  # Binance minimum order is $10
+        min_notional = float(self.config.MIN_NOTIONAL_USD)
 
         risk_based_qty = (equity * self.config.RISK_PER_TRADE / sl_dist) if sl_dist > 0 else 0
         max_qty = max_notional / price
@@ -943,7 +1082,7 @@ class Executor:
             return None
 
         # ── PAPER MODE ─────────────────────────────────────────────────────────
-        if self.config.MODE == "paper":
+        if self.config.MODE == "paper" or self.venue == "paper":
             if symbol in self.risk.positions:
                 old = self.risk.positions[symbol]
                 pnl = self.risk.close_position(symbol, price)
@@ -958,17 +1097,18 @@ class Executor:
             pos = Position(symbol, side, qty, price, datetime.utcnow().isoformat(),
                            stop_loss=sl, take_profit=tp, peak_price=price)
             self.risk.add_position(pos)
+            self._save_positions()
             SIGNAL_COUNTER.labels(symbol=symbol, side=side).inc()
             print(f"[PAPER] OPEN {side.upper()} {qty} {symbol} @ {price} | SL={sl} TP={tp} | R:R=1:{tp_dist/sl_dist:.1f}")
             return {"status": "filled", "side": side, "qty": qty, "price": price,
                     "paper_balance": round(self.paper_balance, 2)}
 
-        # ── LIVE MODE (Binance Spot) ────────────────────────────────────────────
+        # ── LIVE MODE ──────────────────────────────────────────────────────────
         if self.exchange is None:
             return None
-        ccxt_sym = SPOT_SYMBOL_MAP.get(symbol)
+        ccxt_sym = self._map_symbol(symbol)
         if not ccxt_sym:
-            print(f"[LIVE] No Binance mapping for {symbol} — skipping")
+            print(f"[LIVE] No symbol mapping for {symbol} on venue={self.venue}")
             return None
         try:
             if side == "long":
@@ -976,23 +1116,32 @@ class Executor:
                     return None  # already holding, don't add to position
                 notional = min(equity * self.config.POSITION_SIZE_PCT, self.config.MAX_POSITION_USD)
                 if notional < min_notional:
-                    print(f"[LIVE] Insufficient USDT for trade (${notional:.2f} < ${min_notional:.2f})")
+                    print(f"[LIVE] Insufficient quote for trade (${notional:.2f} < ${min_notional:.2f})")
                     return None
-                order = await self.exchange.create_market_buy_order(
-                    ccxt_sym, None, {'quoteOrderQty': notional}
-                )
-                filled  = float(order.get('filled', 0) or 0)
-                avg_px  = float(order.get('average', price) or price)
+                # quoteOrderQty works on Binance; Coinbase uses amount in base
+                if self.venue == "binance":
+                    order = await self.exchange.create_market_buy_order(
+                        ccxt_sym, None, {"quoteOrderQty": notional}
+                    )
+                else:
+                    amount = notional / price
+                    order = await self.exchange.create_market_buy_order(ccxt_sym, amount)
+                filled  = float(order.get("filled", 0) or 0)
+                avg_px  = float(order.get("average", price) or price)
+                if filled <= 0:
+                    # some venues fill async — fall back to requested amount
+                    filled = float(order.get("amount", 0) or amount if self.venue != "binance" else 0)
                 if filled <= 0:
                     return None
                 pos = Position(
-                    symbol, 'long', filled, avg_px, datetime.utcnow().isoformat(),
+                    symbol, "long", filled, avg_px, datetime.utcnow().isoformat(),
                     stop_loss=round(avg_px - sl_dist, 4),
                     take_profit=round(avg_px + tp_dist, 4),
                     peak_price=avg_px,
                 )
                 self.risk.add_position(pos)
-                SIGNAL_COUNTER.labels(symbol=symbol, side='long').inc()
+                self._save_positions()
+                SIGNAL_COUNTER.labels(symbol=symbol, side="long").inc()
                 print(f"[LIVE] BUY {filled} {ccxt_sym} @ ${avg_px:,.4f} | notional=${notional:.2f} | SL={pos.stop_loss} TP={pos.take_profit}")
                 return {"status": "live_filled", "side": "long", "qty": filled, "price": avg_px}
 
@@ -1001,8 +1150,9 @@ class Executor:
                     return None
                 pos = self.risk.positions[symbol]
                 order = await self.exchange.create_market_sell_order(ccxt_sym, pos.qty)
-                avg_px = float(order.get('average', price) or price)
+                avg_px = float(order.get("average", price) or price)
                 pnl = self.risk.close_position(symbol, avg_px)
+                self._save_positions()
                 print(f"[LIVE] SELL {pos.qty} {ccxt_sym} @ ${avg_px:,.4f} | PnL=${pnl:.2f}")
                 return {"status": "live_sold", "side": "short", "pnl": round(pnl, 2)}
 
@@ -1243,6 +1393,7 @@ class QuantEngine:
                 pnl = self.risk.close_position(symbol, current_price)
                 self.executor.paper_balance += pnl
                 self.executor._live_equity   = self.executor.paper_balance
+                self.executor._save_positions()
                 print(f"[{exit_reason.upper()}] {symbol} closed @ {current_price} | PnL: {pnl:.2f}")
 
             # Events blackout — skip trading ±30 min around macro releases
@@ -1461,6 +1612,10 @@ class QuantEngine:
         return {
             "running": self.running,
             "mode": self.config.MODE,
+            "venue": self.config.VENUE,
+            "enable_trading": self.config.ENABLE_TRADING,
+            "research_parked": self.config.RESEARCH_PARKED,
+            "confirm_live_trading": self.config.CONFIRM_LIVE_TRADING,
             "symbols": self.config.SYMBOLS,
             "risk": self.risk.get_status(),
             "equity": self.executor.get_equity(),

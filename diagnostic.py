@@ -164,11 +164,26 @@ try:
 except Exception as e:
     check("Feature engineering", False, str(e), warn_only=True)
 
+# ── Trade readiness (paper path) ─────────────────────────────────────────────
+section("Trade Readiness")
+try:
+    from trade_readiness import run_checks, summarize
+    checks = run_checks(live_probe=False)
+    summary = summarize(checks)
+    check("paper_ready", summary["paper_ready"],
+          "python trade_readiness.py for full venue probes" if summary["paper_ready"]
+          else "fix FAIL items via python trade_readiness.py")
+    check("live_ready", summary["live_ready"],
+          f"venue={summary['venue']}", warn_only=True)
+except Exception as e:
+    check("trade_readiness", False, str(e), warn_only=True)
+
 # ── Summary ──────────────────────────────────────────────────────────────────
 print()
 if failures == 0:
     print("\033[32mAll hard checks passed. Park mode / product ready.\033[0m")
-    print("  Next: python market_state.py && python refresh_data.py")
+    print("  Next: python market_state.py && python trade_readiness.py")
+    print("  Paper: enable_trading true + mode paper + python main.py")
 else:
     print(f"\033[31m{failures} hard check(s) failed. Fix before treating system as healthy.\033[0m")
     sys.exit(1)
