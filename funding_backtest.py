@@ -254,23 +254,24 @@ def walk_forward(df: pd.DataFrame, funding: pd.DataFrame,
     """
     Roll test windows forward. Returns {"windows": [...], "oos_trades": [...]}.
     Train window is warmup only — no fitting, z-score is purely causal.
+
+    Performance: simulate the full search series ONCE, then bucket trades by
+    entry timestamp into OOS windows. Equivalent to per-prefix re-sim because
+    entries/exits are causal (no future peek) and blocked only by earlier trades.
     """
     results    = []
     oos_trades = []
+
+    # One causal pass over the full slice (was O(windows) full re-sims).
+    res   = simulate(df, z_threshold, exit_mode, symbol)
+    t_all = pd.DataFrame(res["trades"]) if res["trades"] else pd.DataFrame()
+
     start = train_bars
     w     = 0
-
     while start + test_bars <= len(df):
-        # Give the simulation the full df up to end of this window so the
-        # rolling z-score has proper history; we only COLLECT trades from
-        # the test slice.
-        window_df  = df.iloc[: start + test_bars]
         test_start = df.index[start]
         test_end   = df.index[min(start + test_bars - 1, len(df) - 1)]
 
-        res = simulate(window_df, z_threshold, exit_mode, symbol)
-        # Filter to only trades that ENTERED within the test window
-        t_all  = pd.DataFrame(res["trades"])
         if not t_all.empty:
             t_oos = t_all[
                 (t_all["entry_bar"] >= test_start) &
@@ -500,7 +501,7 @@ def main():
 
 def _append_result(text: str):
     if os.environ.get("CRYPTO_QUANT_NO_APPEND", "").strip() in ("1", "true", "yes"):
-        print("  [NO_APPEND] skip pre-reg write (research_replay / MCP)")
+        print("  [NO_APPEND] research_replay — pre-reg not modified")
         return
     path = os.path.join(os.path.dirname(__file__), "hypothesis2_preregistration.md")
     with open(path, "a") as f:

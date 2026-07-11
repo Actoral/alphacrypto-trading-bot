@@ -118,17 +118,16 @@ def print_metrics(trades, label: str = "") -> None:
 
 def walk_forward(df: pd.DataFrame, z_threshold: float, exit_mode: str,
                  symbol: str = "") -> dict:
+    """One causal full-series sim, then bucket trades into OOS windows."""
     results, oos_trades = [], []
+    res   = simulate(df, z_threshold, exit_mode, symbol)
+    t_all = pd.DataFrame(res["trades"]) if res["trades"] else pd.DataFrame()
+
     start = TRAIN_BARS
     w     = 0
-
     while start + TEST_BARS <= len(df):
-        window_df  = df.iloc[:start + TEST_BARS]
         test_start = df.index[start]
         test_end   = df.index[min(start + TEST_BARS - 1, len(df) - 1)]
-
-        res   = simulate(window_df, z_threshold, exit_mode, symbol)
-        t_all = pd.DataFrame(res["trades"])
         if not t_all.empty:
             t_oos = t_all[(t_all["entry_bar"] >= test_start) &
                           (t_all["entry_bar"] <= test_end)]
@@ -196,7 +195,7 @@ def run_grid(data: dict) -> tuple:
 
 def _append_result(result_text: str) -> None:
     if os.environ.get("CRYPTO_QUANT_NO_APPEND", "").strip() in ("1", "true", "yes"):
-        print("  [NO_APPEND] skip pre-reg write (research_replay / MCP)")
+        print("  [NO_APPEND] research_replay — pre-reg not modified")
         return
     with open(PREREGISTRATION) as f:
         content = f.read()
@@ -209,6 +208,7 @@ def _append_result(result_text: str) -> None:
         f.write(content[:end_of_line + 1])
         f.write(f"\n### Run {datetime.now(timezone.utc).strftime('%Y-%m-%d')}\n\n")
         f.write(result_text + "\n")
+    print(f"\n  [Results appended to {PREREGISTRATION}]")
 
 
 def main() -> None:
@@ -267,7 +267,6 @@ def main() -> None:
                "spot-tradable edge at honest costs after walk-forward.")
         print(f"\n  {msg}")
         _append_result(msg)
-        print(f"\n  [Results appended to {PREREGISTRATION}]")
         return
 
     z_win, em_win = winner
@@ -304,7 +303,6 @@ def main() -> None:
 
     print(f"\n  VERDICT: {verdict}")
     _append_result(verdict)
-    print(f"\n  [Results appended to {PREREGISTRATION}]")
 
 
 if __name__ == "__main__":

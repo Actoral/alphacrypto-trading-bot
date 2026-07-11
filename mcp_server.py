@@ -278,8 +278,15 @@ def run_backtest(
         "CRYPTO_QUANT_RUN_MODE": mode,
     }
 
-    # long WF runs can take several minutes
-    timeout = 900 if not dry_run else 180
+    # long WF runs (esp. h1/h2 full history) can take hours
+    if dry_run:
+        timeout = 180
+    elif engine == "h1":
+        timeout = 4 * 3600
+    elif engine == "h2":
+        timeout = 3 * 3600
+    else:
+        timeout = 1800
     r = _run(cmd, timeout=timeout, env=env)
 
     return json.dumps(
