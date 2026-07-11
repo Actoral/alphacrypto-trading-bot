@@ -194,12 +194,10 @@ python mcp_server.py --self-test
 #         export_journal, run_backtest (research_replay default; qualification blocked while parked)
 
 # Trading readiness (infrastructure — H1–H4 are still falsified)
-python trade_readiness.py
+python trade_readiness.py              # prints WHAT'S STILL MISSING FOR LIVE
 python trade_readiness.py --paper-smoke
-# Paper arm: mode=paper, enable_trading=true → python main.py
-# Live arm: venue=coinbase (US), keys in .env, confirm_live_trading=true,
-#           research_parked=false, mode=live, enable_trading=true
-# Binance often GEO-BLOCKED (HTTP 451) from US IPs.
+# Paper: mode=paper + trading.enable_paper=true (default) → python main.py
+# Live: see TRADING_SETUP.md — needs Coinbase keys; Binance geo-blocked here
 ```
 
 ---

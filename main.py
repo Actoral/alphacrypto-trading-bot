@@ -20,15 +20,18 @@ if __name__ == "__main__":
     print(f"[Main] Mode: {CONFIG.MODE}")
     print(f"[Main] Venue: {CONFIG.VENUE}")
     print(f"[Main] Symbols: {CONFIG.SYMBOLS}")
-    print(f"[Main] Trading enabled: {CONFIG.ENABLE_TRADING}")
+    print(f"[Main] Trading enabled (live): {CONFIG.ENABLE_TRADING}")
+    print(f"[Main] Paper fills: {CONFIG.ENABLE_PAPER}")
     print(f"[Main] Research parked: {CONFIG.RESEARCH_PARKED}")
     print(f"[Main] Confirm live: {CONFIG.CONFIRM_LIVE_TRADING}")
     print(f"[Main] Paper balance: ${CONFIG.PAPER_BALANCE}")
     if CONFIG.MODE == "live" and CONFIG.RESEARCH_PARKED and not CONFIG.ALLOW_LIVE_WHILE_PARKED:
         print("[Main] LIVE will be refused while research_parked=true")
-    if not CONFIG.ENABLE_TRADING:
-        print("[Main] enable_trading=false → signals only (no paper/live fills)")
-    print("[Main] Readiness: python trade_readiness.py")
+    if CONFIG.MODE == "paper" and not (CONFIG.ENABLE_PAPER or CONFIG.ENABLE_TRADING):
+        print("[Main] Paper fills OFF — set trading.enable_paper: true")
+    if CONFIG.MODE == "live" and not CONFIG.ENABLE_TRADING:
+        print("[Main] enable_trading=false → no live fills")
+    print("[Main] Setup: TRADING_SETUP.md | Readiness: python trade_readiness.py")
     print("=" * 60)
 
     try:

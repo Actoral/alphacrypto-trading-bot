@@ -54,6 +54,7 @@ class Config:
     VENUE: str = "paper"                 # paper | binance | coinbase
     CONFIRM_LIVE_TRADING: bool = False
     ALLOW_LIVE_WHILE_PARKED: bool = False
+    ENABLE_PAPER: bool = True   # paper fills without live capital
     MIN_NOTIONAL_USD: float = 11.0
     PERSIST_POSITIONS: bool = True
     POSITIONS_PATH: str = "data/positions.json"
@@ -97,6 +98,7 @@ def _load_config() -> Config:
         VENUE=str(tr.get("venue", "paper")).lower(),
         CONFIRM_LIVE_TRADING=bool(tr.get("confirm_live_trading", False)),
         ALLOW_LIVE_WHILE_PARKED=bool(tr.get("allow_live_while_parked", False)),
+        ENABLE_PAPER=bool(tr.get("enable_paper", True)),
         MIN_NOTIONAL_USD=float(tr.get("min_notional_usd", 11.0)),
         PERSIST_POSITIONS=bool(tr.get("persist_positions", True)),
         POSITIONS_PATH=str(tr.get("positions_path", "data/positions.json")),
@@ -964,9 +966,11 @@ class Executor:
         venue = self.venue
 
         if mode == "paper" or venue == "paper":
+            paper_on = self.config.ENABLE_PAPER or self.config.ENABLE_TRADING
             print("[Executor] PAPER MODE: simulated fills (no exchange orders)")
-            print(f"[Executor] enable_trading={self.config.ENABLE_TRADING} "
-                  f"(false → signals logged only; true → paper fills)")
+            print(f"[Executor] enable_paper={self.config.ENABLE_PAPER} "
+                  f"enable_trading={self.config.ENABLE_TRADING} "
+                  f"→ paper fills={'ON' if paper_on else 'OFF'}")
             return
 
         if mode == "live":
@@ -1050,9 +1054,16 @@ class Executor:
     def get_equity(self) -> float:
         return self._live_equity if self.config.MODE == "live" else self.paper_balance
 
+    def _can_fill(self) -> bool:
+        """Paper: enable_paper (default on). Live: enable_trading + armed locks."""
+        if self.config.MODE == "paper" or self.venue == "paper":
+            return bool(self.config.ENABLE_PAPER or self.config.ENABLE_TRADING)
+        return bool(self.config.ENABLE_TRADING)
+
     async def execute(self, symbol: str, signal: Dict) -> Optional[Dict]:
-        if not self.config.ENABLE_TRADING:
-            print(f"[Executor] Trading disabled. Signal: {signal}")
+        if not self._can_fill():
+            print(f"[Executor] Fills disabled "
+                  f"(paper needs enable_paper; live needs enable_trading). Signal: {signal.get('side')}")
             return None
         price = signal['price']
         side  = signal['side']

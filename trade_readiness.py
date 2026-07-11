@@ -161,11 +161,20 @@ def run_checks(live_probe: bool = True) -> list[Check]:
         checks.extend(asyncio.run(_probe_venues(venue)))
 
     # ── Paper trading path ──────────────────────────────────────────────────
+    enable_paper = bool(trading.get("enable_paper", True))
     checks.append(Check(
         "paper_execution_path",
         True,
         "paper",
-        "Executor paper path present; set mode=paper + enable_trading=true to fill paper orders",
+        f"enable_paper={enable_paper} mode={mode} → paper fills "
+        f"{'ON' if (mode == 'paper' and enable_paper) else 'OFF'}",
+    ))
+    checks.append(Check(
+        "paper_fills_enabled",
+        mode == "paper" and enable_paper,
+        "paper",
+        "mode=paper and trading.enable_paper=true" if (mode == "paper" and enable_paper)
+        else "set mode: paper and trading.enable_paper: true",
     ))
 
     return checks
@@ -176,42 +185,45 @@ async def _probe_venues(preferred: str) -> list[Check]:
     out: list[Check] = []
 
     # Public Binance (may 451 in US)
+    ex = None
     try:
         ex = ccxt.binance({"enableRateLimit": True, "options": {"defaultType": "spot"}})
-        try:
-            await ex.load_markets()
-            t = await ex.fetch_ticker("BTC/USDT")
-            out.append(Check("binance_public", True, "live", f"BTC/USDT last={t.get('last')}"))
-        except Exception as e:
-            msg = str(e)
-            geo = "451" in msg or "restricted location" in msg.lower()
-            out.append(Check(
-                "binance_public", False, "live",
-                "GEO-BLOCKED (US/restricted) — use venue=coinbase or paper" if geo else msg[:160],
-            ))
-        finally:
-            await ex.close()
+        await ex.load_markets()
+        t = await ex.fetch_ticker("BTC/USDT")
+        out.append(Check("binance_public", True, "live", f"BTC/USDT last={t.get('last')}"))
     except Exception as e:
-        out.append(Check("binance_public", False, "live", str(e)[:160]))
+        msg = str(e)
+        geo = "451" in msg or "restricted location" in msg.lower()
+        out.append(Check(
+            "binance_public", False, "live",
+            "GEO-BLOCKED (US/restricted) — use venue=coinbase or paper" if geo else msg[:160],
+        ))
+    finally:
+        if ex is not None:
+            try:
+                await ex.close()
+            except Exception:
+                pass
 
     # Public Coinbase
+    ex = None
     try:
         ex = ccxt.coinbase({"enableRateLimit": True})
-        try:
-            await ex.load_markets()
-            # symbol naming varies
-            sym = "BTC/USD" if "BTC/USD" in ex.markets else ("BTC-USD" if "BTC-USD" in ex.markets else None)
-            if sym:
-                t = await ex.fetch_ticker(sym)
-                out.append(Check("coinbase_public", True, "live", f"{sym} last={t.get('last')}"))
-            else:
-                out.append(Check("coinbase_public", True, "live", f"markets loaded n={len(ex.markets)}"))
-        except Exception as e:
-            out.append(Check("coinbase_public", False, "live", str(e)[:160]))
-        finally:
-            await ex.close()
+        await ex.load_markets()
+        sym = "BTC/USD" if "BTC/USD" in ex.markets else ("BTC-USD" if "BTC-USD" in ex.markets else None)
+        if sym:
+            t = await ex.fetch_ticker(sym)
+            out.append(Check("coinbase_public", True, "live", f"{sym} last={t.get('last')}"))
+        else:
+            out.append(Check("coinbase_public", True, "live", f"markets loaded n={len(ex.markets)}"))
     except Exception as e:
         out.append(Check("coinbase_public", False, "live", str(e)[:160]))
+    finally:
+        if ex is not None:
+            try:
+                await ex.close()
+            except Exception:
+                pass
 
     # Private balance if keys + preferred
     if preferred == "binance" and _env_present("BINANCE_API_KEY"):
@@ -384,15 +396,41 @@ def main() -> None:
         print(f"  live_ready:  {summary['live_ready']}  (venue={summary['venue']})")
         print(f"  mode={summary['mode']}  enable_trading={summary['enable_trading']}  parked={summary['research_parked']}")
         print()
+        missing = [c for c in checks if not c.ok and c.required_for in ("live", "both")]
+        # Always surface live blockers clearly
+        print("  ── WHAT'S STILL MISSING FOR LIVE ──")
+        blockers = []
+        if summary["research_parked"]:
+            blockers.append("research_parked=true (set false only after new edge qualifies)")
+        if not summary["enable_trading"]:
+            blockers.append("enable_trading=false (master switch for LIVE fills)")
+        if summary["mode"] != "live":
+            blockers.append(f"mode={summary['mode']} (need mode: live for real orders)")
+        cfg = _load_cfg()
+        tr = cfg.get("trading") or {}
+        if not tr.get("confirm_live_trading"):
+            blockers.append("trading.confirm_live_trading=false (second live lock)")
+        if not _env_present("COINBASE_API_KEY"):
+            blockers.append("COINBASE_API_KEY / COINBASE_API_SECRET not in .env (US venue)")
+        binance_pub = next((c for c in checks if c.id == "binance_public"), None)
+        if binance_pub and not binance_pub.ok:
+            blockers.append("Binance GEO-BLOCKED here — do not use venue=binance; use coinbase")
+        if not blockers and not summary["live_ready"]:
+            blockers.append("see FAIL rows above")
+        if blockers:
+            for b in blockers:
+                print(f"    • {b}")
+        else:
+            print("    (none listed — re-check FAIL rows)")
+        print()
+        print("  ── PAPER ──")
         if summary["paper_ready"]:
-            print("  PAPER: ready — arm with enable_trading: true, mode: paper, then python main.py")
+            print("    Ready. trading.enable_paper=true (default) → python main.py")
+            print("    Smoke: python trade_readiness.py --paper-smoke")
         else:
-            print("  PAPER: not ready — fix FAIL items marked paper/both")
-        if summary["live_ready"]:
-            print("  LIVE:  ready — double-check confirm_live_trading and capital risk")
-        else:
-            print("  LIVE:  not armed/ready — see how_to_live in --json (Binance often geo-blocked)")
-        print("  NOTE: H1–H4 falsified. Infrastructure ≠ edge.")
+            print("    Not ready — fix FAIL items marked paper/both")
+        print()
+        print("  NOTE: H1–H4 falsified. Wiring can trade; strategy is not proven edge.")
         print("=" * 64)
 
     # exit 0 if paper ready (primary product path while parked)

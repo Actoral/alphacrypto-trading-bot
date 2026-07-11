@@ -24,8 +24,9 @@ session_filter: true
 mode: "paper"
 paper_balance: 10000.0
 max_position_usd: 50.0
-# PARKED (2026-07-11): no validated edge — keep false until a hypothesis qualifies.
-# Paper fills require enable_trading: true AND mode: paper (still not live capital).
+# PARKED (2026-07-11): no validated edge.
+# enable_trading = live/paper master for LIVE fills only when mode=live.
+# Paper fills use trading.enable_paper (default true) — no real capital.
 enable_trading: false
 poll_interval: 30
 retrain_interval_hours: 24
@@ -39,6 +40,8 @@ research_parked: true
 # H1–H4 are falsified. Arming live is infrastructure readiness, not edge.
 trading:
   venue: paper                 # paper | binance | coinbase
+  # Paper fills (simulated) without real money — on by default for practice
+  enable_paper: true
   # Second lock for real money (mode must also be live + enable_trading true)
   confirm_live_trading: false
   # Never set true unless you accept trading while research is parked
