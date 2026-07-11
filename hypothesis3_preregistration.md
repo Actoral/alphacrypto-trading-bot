@@ -32,6 +32,18 @@ US demand. When OKX leads up (z-score crossing above threshold), Coinbase tends 
 The signal is cross-venue positioning pressure — a genuinely different information source
 from H1 (price-derived indicators) and H2 (funding rates).
 
+**Specific bet — which leg closes the gap:** We are betting that the basis closes through
+Coinbase rising to meet OKX (US market catches up to international demand), not through
+OKX falling back to Coinbase (international froth correcting). The mechanism is arbitrage
+pressure: when OKX trades at a persistent premium, arbitrageurs buy the cheaper Coinbase
+leg, pushing Coinbase up. A long Coinbase position profits from this catch-up move.
+If the basis historically closes primarily through OKX falling rather than Coinbase rising,
+the hypothesis is wrong even if individual trades accidentally profit — because in that
+case P&L depends on absolute price direction at entry, not basis convergence, and the
+stated mechanism is not what drove the result. The backtest should be read with this
+in mind: winning trades during periods of broad price decline (where OKX fell to CB, not
+CB rose to OKX) are not validating this hypothesis.
+
 **Operationalization of "elevated premium":** The z-score of the hourly basis series
 crosses above a threshold (edge-triggered). Signal fires on the crossing bar, not on every
 bar while above threshold.
