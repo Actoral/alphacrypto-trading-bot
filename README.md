@@ -103,6 +103,10 @@ A complete quantitative trading research framework for crypto — honest cost mo
 | Funding features / backtest | `funding_features.py`, `funding_backtest.py` | H2 signal + walk-forward |
 | Basis features / backtest | `basis_features.py`, `basis_backtest.py` | H3 OKX–Coinbase basis + walk-forward |
 | Model training | `models/train_model.py` | LightGBM retrain with AUC gate (new model must beat old on held-out 20%) |
+| Hyperparam search | `tune_lightgbm.py` | Optuna time-series CV for the LightGBM classifier |
+| Health check | `diagnostic.py` | Config/deps/model/API preflight before starting the engine |
+| Dashboard | `app.py` | FastAPI cockpit wrapping `QuantEngine` (paper/live UI) |
+| Funding monitor | `live_monitor.py` | OKX funding z-score poller + `alerts.log` (H2 tooling; no live capital) |
 | Config | `config/config.yaml` | All tunable parameters |
 | Hypothesis queue | `HYPOTHESIS_QUEUE.md` | Serial discipline: one hypothesis, one verdict, then next |
 
