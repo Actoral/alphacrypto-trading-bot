@@ -62,6 +62,37 @@ A complete quantitative trading research framework for crypto — honest cost mo
 
 ---
 
+## Postmortem — Hypothesis 3: OKX–Coinbase Spot Basis (2026-07-11)
+
+**Hypothesis tested:** When OKX BTC/ETH spot trades at an unusually high premium to Coinbase (basis z-score crosses below threshold), Coinbase catches up upward within 1–3 days more often than 28 bps RT costs consume. Cross-venue demand differential as the information source.
+
+**What was run:**
+- Spot long-only Coinbase, 1h bars (2019-09-01 → 2026-07-10, ~60k bars/symbol)
+- OKX 1h closes via ccxt; Coinbase 1h from prior fetch
+- 3 z-thresholds (−1.0 / −1.5 / −2.0) × 3 ATR exits = 9 pre-registered configs
+- Edge-triggered entry on OKX-premium crossing; SL 2×ATR; max hold 72h
+- Walk-forward OOS (180d train / 30d test) with locked 6-month holdout — never opened
+- Sanity gates passed: history from 2019-09, basis widens at COVID/LUNA/FTX, bar counts within 0.05%
+
+**Results (all 9 configs failed):**
+
+| Config | N | WR | EV/trade (1-unit $) | Wins |
+|---|---|---|---|---|
+| z≤−1.5, atr_tp_2.5 (best) | 1074 | 44.0% | −$58.56 | 48/142 |
+| z≤−1.0, atr_tp_2.5 | 1617 | 46.2% | −$61.11 | 51/142 |
+| z≤−1.0, atr_tp_1.5 | 1991 | 55.3% | −$85.20 | 41/142 |
+| z≤−2.0, atr_tp_1.5 | 781 | 51.9% | −$106.80 | 41/142 |
+
+**What the data showed:**
+- Sample size was never the problem: 688–1991 OOS trades per config.
+- Some configs clear 50% WR (e.g. z≤−1.0 / atr_tp_1.5 at 55.3%), but not enough to cover SL geometry + 28 bps after costs.
+- No config had a majority of positive walk-forward windows (best: 51/142).
+- Basis does widen under stress (sanity gate 2), but the edge-triggered long-Coinbase catch-up bet does not produce positive expectancy.
+
+**One-line verdict:** OKX–Coinbase spot basis carries no spot-tradable edge at honest costs at any pre-registered configuration. Holdout sealed.
+
+---
+
 ## What's Built
 
 | Component | File | Purpose |
@@ -69,8 +100,11 @@ A complete quantitative trading research framework for crypto — honest cost mo
 | Quantitative engine | `quant_engine.py` | Signal generation, regime detection, ML veto, live execution |
 | Stable HMM | `regime_stable.py` | Deterministic regime labeling — states don't flip meaning on refit |
 | Honest backtest | `backtest.py` | Per-side costs, funding, HTF lookahead fix, WF with holdout |
+| Funding features / backtest | `funding_features.py`, `funding_backtest.py` | H2 signal + walk-forward |
+| Basis features / backtest | `basis_features.py`, `basis_backtest.py` | H3 OKX–Coinbase basis + walk-forward |
 | Model training | `models/train_model.py` | LightGBM retrain with AUC gate (new model must beat old on held-out 20%) |
 | Config | `config/config.yaml` | All tunable parameters |
+| Hypothesis queue | `HYPOTHESIS_QUEUE.md` | Serial discipline: one hypothesis, one verdict, then next |
 
 **Cost model** (applied per side, entry and exit independently):
 - Spot: 10 bps fee + 3 bps slippage + 1 bp spread = 28 bps RT
@@ -82,7 +116,7 @@ A complete quantitative trading research framework for crypto — honest cost mo
 
 ## Next Hypothesis (when the itch returns)
 
-Two hypotheses tested, both falsified at honest costs. The cheapest remaining path is an alternative signal source — on-chain data, order book imbalance, or options flow — rather than more permutations of price-derived signals. Any next attempt requires a new data source and a new pre-registration before any backtest runs.
+Three hypotheses tested, all falsified at honest costs (price/volume signals, funding extremes, cross-venue basis). Remaining queue: **H4 — Deribit options put/call skew** (needs access test + pre-registration). Alternatives still in the cheap-path category: on-chain data or order book imbalance. Any next attempt requires a new information source and a new pre-registration before any backtest runs.
 
 ---
 
@@ -103,4 +137,9 @@ python backtest.py --tp-grid --walk-forward --loose-gate --mode futures --allow-
 
 # 1h long-only
 python backtest.py --timeframe 1h --months 12 --mode spot
+
+# H3 OKX–Coinbase basis (after sanity gates)
+python basis_sanity_check.py
+python basis_backtest.py --dry-run
+python basis_backtest.py
 ```

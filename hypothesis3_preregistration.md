@@ -198,3 +198,23 @@ If winner fails holdout → edge not confirmed. No live capital.
 ---
 
 ## Results (append only — nothing above this line changes after first run)
+
+### Run 2026-07-11
+
+NO CONFIG QUALIFIES — OKX–Coinbase basis carries no spot-tradable edge at honest costs after walk-forward.
+
+Walk-forward OOS grid (BTC+ETH, 28 bps RT, holdout sealed):
+
+| z | exit | N | WR | EV/trade ($) | Wins | OK? |
+|---|---|---|---|---|---|---|
+| −1.0 | atr_tp_1.5 | 1991 | 55.3% | −85.20 | 41/142 | no |
+| −1.0 | atr_tp_2.0 | 1771 | 49.5% | −72.35 | 47/142 | no |
+| −1.0 | atr_tp_2.5 | 1617 | 46.2% | −61.11 | 51/142 | no |
+| −1.5 | atr_tp_1.5 | 1276 | 54.0% | −83.23 | 42/142 | no |
+| −1.5 | atr_tp_2.0 | 1143 | 47.7% | −77.84 | 45/142 | no |
+| −1.5 | atr_tp_2.5 | 1074 | 44.0% | −58.56 | 48/142 | no |
+| −2.0 | atr_tp_1.5 | 781 | 51.9% | −106.80 | 41/142 | no |
+| −2.0 | atr_tp_2.0 | 732 | 45.6% | −104.58 | 47/142 | no |
+| −2.0 | atr_tp_2.5 | 688 | 41.1% | −104.77 | 45/142 | no |
+
+EV is $ P&L per 1-unit coin (notional = entry price). All 9 configs negative EV; none had majority positive windows. Best (least bad): z≤−1.5 / atr_tp_2.5 at −$58.56/trade. Holdout never opened.
