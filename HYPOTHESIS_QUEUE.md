@@ -1,0 +1,48 @@
+# Hypothesis Queue
+
+**Rule:** Nothing moves to ACTIVE until the current active hypothesis has a committed verdict.
+One hypothesis. One verdict. Then the next.
+
+---
+
+## CLOSED
+
+### H1 — RSI/MACD Regime-Gated Signals
+- **Verdict:** FALSIFIED
+- **Date:** pre-2026-07
+- **Summary:** No edge at 5m or 1h with RSI/MACD-family signals at honest costs. HMM state labeling artifact explained phantom 64% WR. Signal drought at strict regime gate. Holdout never opened.
+
+### H2 — Funding Rate Extremes (Binance USDT-M perp z-score ≤ −2.0, spot long Coinbase)
+- **Verdict:** FALSIFIED — 2026-07-10 (commit `1f5b21b`)
+- **Summary:** 15 pre-registered configs (3 thresholds × 5 exit modes), all negative EV after 28 bps RT costs. Best: z≤−2.5 / atr_tp_2.5 at −$0.01/trade, 51.5% WR, 169 OOS trades. Directional tendency real; costs consume it. Holdout sealed.
+- **Files:** `funding_backtest.py`, `hypothesis2_preregistration.md`
+
+---
+
+## ACTIVE
+
+_None. Queue is open._
+
+---
+
+## QUEUED
+
+### H3 — OKX–Coinbase Spot Basis
+- **Signal:** When BTC/ETH spot on OKX trades at a persistent premium or discount to Coinbase spot, it mean-reverts. Cross-venue positioning pressure as the information source.
+- **Why genuine:** Different information family — cross-exchange arbitrage pressure, not price/volume derivatives.
+- **Data available:** Both feeds accessible via ccxt, no key needed.
+- **Status:** Needs pre-registration before any data fetch or backtest.
+
+### H4 — Deribit Options Put/Call Skew
+- **Signal:** Extreme put skew (25-delta put IV >> call IV) signals excess fear; price recovers within 24–48h.
+- **Why genuine:** Options market participants are distinct from spot/perp traders; implied vol skew reflects different positioning than funding rates.
+- **Data available:** Deribit has a public API with historical options data; needs access verification.
+- **Status:** Needs access test + pre-registration before any data fetch or backtest.
+
+---
+
+## REJECTED
+
+### Liquidation Cascade (OHLCV proxy)
+- **Rejected:** Same information family as H1. "Sharp drop + high volume" is computed from the same price/volume series as RSI, MACD, squeeze momentum. Not a new information source — disqualified on pre-registration grounds.
+- **Note:** Real liquidation data (raw forced-order feed) would be a different information source, but no historical archive is publicly accessible.
