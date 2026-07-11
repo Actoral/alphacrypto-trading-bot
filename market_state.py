@@ -103,12 +103,17 @@ def _safe_float(x) -> float | None:
         return None
 
 
-def _log_alert(msg: str, prefix: str) -> None:
+def _log_alert(msg: str, prefix: str, dedup_key: str | None = None) -> None:
     ts = _now().strftime("%Y-%m-%d %H:%M UTC")
     line = f"[{ts}] {prefix} | {msg}"
     print(line)
     with open(ALERTS_LOG, "a") as f:
         f.write(line + "\n")
+    try:
+        from alert_notify import notify
+        notify(f"{prefix} | {msg}", dedup_key=dedup_key)
+    except Exception as e:
+        print(f"  (notify skipped: {e})")
 
 
 def _funding_snapshot(path: str) -> dict:
@@ -221,6 +226,7 @@ def build_state() -> dict:
                 _log_alert(
                     f"FUNDING {sym}: z crossed ≤{lv}  z={entry['funding'].get('z')}",
                     prefix,
+                    dedup_key=f"funding|{sym}|{lv}",
                 )
                 entry.setdefault("alerts", []).append({"feed": "funding", "level": lv})
         except Exception as e:
@@ -237,6 +243,7 @@ def build_state() -> dict:
                 _log_alert(
                     f"DVOL {sym}: z crossed ≥{lv}  z={entry['dvol'].get('z')}",
                     prefix,
+                    dedup_key=f"dvol|{sym}|{lv}",
                 )
                 entry.setdefault("alerts", []).append({"feed": "dvol", "level": lv})
         except Exception as e:
@@ -253,6 +260,7 @@ def build_state() -> dict:
                 _log_alert(
                     f"BASIS {sym}: z crossed ≤{lv}  z={entry['basis'].get('z')}",
                     prefix,
+                    dedup_key=f"basis|{sym}|{lv}",
                 )
                 entry.setdefault("alerts", []).append({"feed": "basis", "level": lv})
         except Exception as e:

@@ -154,12 +154,21 @@ python refresh_data.py          # exit 1 if stale
 python app.py                   # http://127.0.0.1:8083
 ```
 
-**Still open:**
+**Shipped (Phases 4–6, 2026-07-11):**
 
-1. **Phase 4** — webhook/Telegram for threshold crossings (log already informational).
-2. **Phase 5** — research journal export (`export_journal.py`).
-3. **Phase 6** — paper blotter with reason codes.
-4. **No** TradingView/MT bridge until §7/§8 qualifies — still deferred.
+| Phase | Deliverable |
+|-------|-------------|
+| 4 | `alert_notify.py` — webhook/Telegram via env; 8h dedup; called from `market_state` |
+| 5 | `export_journal.py` → `logs/journal_*.md` + `journal_latest.md` |
+| 6 | `paper_blotter.py` + `/api/blotter` + dashboard Paper Blotter panel (manual only) |
+
+```bash
+python export_journal.py
+python paper_blotter.py add --symbol BTC --side note --reason discretionary --note "..."
+# env: ALERT_WEBHOOK_URL and/or TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID
+```
+
+**Still deferred:** TradingView/MT bridge until §7/§8 qualifies.
 
 ### 6.5 Explicit non-goals (while parked)
 

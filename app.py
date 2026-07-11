@@ -19,6 +19,8 @@ except Exception as _engine_err:
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 MARKET_STATE_PATH = os.path.join(ROOT, "data", "market_state.json")
+BLOT_PATH = os.path.join(ROOT, "data", "paper_blotter.jsonl")
+JOURNAL_LATEST = os.path.join(ROOT, "logs", "journal_latest.md")
 
 
 def _run_engine():
@@ -353,18 +355,24 @@ html,body{width:100vw;height:100vh;overflow:hidden;background:#07070f;font-famil
         </div>
       </div>
 
-      <!-- TRADES -->
+      <!-- PAPER BLOTTER (manual only) -->
       <div class="monitor m-trades">
         <div class="mon-hdr">
-          <span>&#9830; Trade History</span>
-          <div class="mon-dot"></div>
+          <span>&#9830; Paper Blotter</span>
+          <div style="display:flex;align-items:center;gap:6px">
+            <span style="font-size:.45rem;color:#554020;letter-spacing:1px">MANUAL ONLY</span>
+            <div class="mon-dot"></div>
+          </div>
         </div>
         <div class="mon-body">
-          <div class="tr-hdr">
-            <span>Symbol</span><span>Side</span><span>Entry</span><span>Exit</span><span>P&amp;L</span>
+          <div class="tr-hdr" style="grid-template-columns:52px 40px 48px 1fr 70px">
+            <span>Time</span><span>Sym</span><span>Side</span><span>Note</span><span>Reason</span>
           </div>
           <div id="trades-body">
-            <div class="tr-empty">No trades yet</div>
+            <div class="tr-empty">No blotter rows — python paper_blotter.py add ...</div>
+          </div>
+          <div id="journal-link" style="font-size:.48rem;color:#443300;padding:4px 8px;letter-spacing:.5px">
+            Journal: run python export_journal.py
           </div>
         </div>
       </div>
@@ -750,14 +758,22 @@ function renderMarketState(ms) {
 
 async function fetchAll() {
   try {
-    const [status, trades, equityData, logData, marketState] = await Promise.all([
+    const [status, trades, equityData, logData, marketState, blotter, journal] = await Promise.all([
       fetch('/api/status').then(r => r.json()),
       fetch('/api/trades').then(r => r.json()),
       fetch('/api/equity').then(r => r.json()),
       fetch('/api/log').then(r => r.json()),
       fetch('/api/market-state').then(r => r.json()).catch(() => null),
+      fetch('/api/blotter').then(r => r.json()).catch(() => []),
+      fetch('/api/journal').then(r => r.json()).catch(() => ({})),
     ]);
     if (marketState) renderMarketState(marketState);
+    const jl = document.getElementById('journal-link');
+    if (jl) {
+      jl.textContent = journal && journal.exists
+        ? ('Journal: ' + (journal.path || 'logs/journal_latest.md') + ' · ' + (journal.mtime || '').slice(0, 16))
+        : 'Journal: run python export_journal.py';
+    }
 
     const eq = status.equity || 0;
     const pnl = status.risk?.daily_pnl || 0;
@@ -842,22 +858,21 @@ async function fetchAll() {
 
     // Signal feed replaced by Market State panel (non-alpha product)
 
-    // Trades
+    // Paper blotter (manual journal — not system trades)
     const tradesEl = document.getElementById('trades-body');
-    const recent = trades.slice(-12).reverse();
-    if (recent.length === 0) {
-      tradesEl.innerHTML = '<div class="tr-empty">No trades yet</div>';
+    const blotRows = Array.isArray(blotter) ? blotter.slice().reverse().slice(0, 12) : [];
+    if (blotRows.length === 0) {
+      tradesEl.innerHTML = '<div class="tr-empty">No blotter rows — python paper_blotter.py add ...</div>';
     } else {
-      tradesEl.innerHTML = recent.map(t => {
-        const pnl2 = t.pnl || 0;
-        const pnlCls = pnl2 >= 0 ? 'tr-pnl-pos' : 'tr-pnl-neg';
-        const pnlTxt = (pnl2 >= 0 ? '+' : '') + '$' + pnl2.toFixed(2);
-        return `<div class="tr-row">
-          <span class="tr-sym">${t.symbol}</span>
-          <span class="tr-badge ${t.side}">${t.side.toUpperCase()}</span>
-          <span class="tr-entry">$${(t.entry||0).toLocaleString(undefined,{maximumFractionDigits:1})}</span>
-          <span class="tr-exit">$${(t.exit||0).toLocaleString(undefined,{maximumFractionDigits:1})}</span>
-          <span class="${pnlCls}">${pnlTxt}</span>
+      tradesEl.innerHTML = blotRows.map(t => {
+        const ts = (t.ts || '').slice(5, 16).replace('T', ' ');
+        const note = (t.note || '').slice(0, 28);
+        return `<div class="tr-row" style="grid-template-columns:52px 40px 48px 1fr 70px">
+          <span style="color:#554">${ts}</span>
+          <span class="amber">${t.symbol||'—'}</span>
+          <span>${t.side||'—'}</span>
+          <span style="color:#887;overflow:hidden;text-overflow:ellipsis">${note||'—'}</span>
+          <span style="color:#665">${t.reason||'—'}</span>
         </div>`;
       }).join('');
     }
@@ -1093,6 +1108,50 @@ async def api_feature_importance():
         ))
     except Exception as e:
         return JSONResponse({"error": str(e)})
+
+
+@app.get("/api/blotter")
+async def api_blotter():
+    try:
+        from paper_blotter import list_entries
+        return JSONResponse(list_entries(50))
+    except Exception as e:
+        return JSONResponse({"error": str(e)})
+
+
+@app.post("/api/blotter")
+async def api_blotter_add(payload: dict):
+    """Manual paper blotter only — never auto-filled from signals."""
+    try:
+        from paper_blotter import add_entry
+        e = add_entry(
+            symbol=str(payload.get("symbol", "")),
+            side=str(payload.get("side", "note")),
+            reason=str(payload.get("reason", "other")),
+            note=str(payload.get("note", "")),
+            qty=payload.get("qty"),
+            price=payload.get("price"),
+        )
+        return JSONResponse(e)
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.get("/api/journal")
+async def api_journal():
+    if not os.path.exists(JOURNAL_LATEST):
+        return JSONResponse({"exists": False, "path": "logs/journal_latest.md"})
+    mtime = datetime_from_mtime(JOURNAL_LATEST)
+    return JSONResponse({
+        "exists": True,
+        "path": "logs/journal_latest.md",
+        "mtime": mtime,
+    })
+
+
+def datetime_from_mtime(path: str) -> str:
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(os.path.getmtime(path), tz=timezone.utc).isoformat()
 
 
 if __name__ == "__main__":

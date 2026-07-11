@@ -181,6 +181,12 @@ python refresh_data.py --fetch
 
 # Dashboard (trading default OFF; parked banner + market state panel)
 python app.py   # http://127.0.0.1:8083
+
+# Phase 4–6
+python export_journal.py
+python paper_blotter.py add --symbol BTC --side note --reason discretionary --note "watching DVOL"
+python paper_blotter.py list
+# Optional alerts: set ALERT_WEBHOOK_URL and/or TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID
 ```
 
 ---
