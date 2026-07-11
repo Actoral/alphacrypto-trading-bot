@@ -24,11 +24,24 @@ session_filter: true
 mode: "paper"
 paper_balance: 10000.0
 max_position_usd: 50.0
-enable_trading: true
+# PARKED (2026-07-11): no validated edge — keep false until a hypothesis qualifies.
+enable_trading: false
 poll_interval: 30
 retrain_interval_hours: 24
 events_filter: true
 max_hold_bars: 15
+
+# Non-alpha product (RESEARCH_MEMO.md §6)
+research_parked: true
+freshness:
+  prices_max_age_hours: 6
+  funding_max_age_hours: 12
+  dvol_max_age_hours: 12
+monitor:
+  funding_z_levels: [-1.5, -2.0, -2.5]
+  dvol_z_levels: [1.5, 2.0, 2.5]
+  basis_z_levels: [-1.0, -1.5, -2.0]
+  alert_prefix: "INFORMATIONAL ONLY — not a trade signal"
 
 # Regime gate: only generate signals in these market regimes
 # Removes trending_up (20% WR), trending_down (21%), mean_reverting (0%)

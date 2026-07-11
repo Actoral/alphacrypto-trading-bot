@@ -166,6 +166,23 @@ Alpha research is **closed** under free data + spot + 28 bps. See [`RESEARCH_MEM
 | **Reopen B** | Paid 25Δ skew — budget + pre-reg only (§8) |
 | **Do not** | Remix H1–H4 free signals; open sealed holdouts; trade live on these configs |
 
+### Non-alpha product commands (Phases 0–3)
+
+```bash
+# Park health
+python diagnostic.py
+
+# Unified funding + DVOL + basis snapshot → data/market_state.json
+python market_state.py
+
+# Freshness report (exit 1 if stale); --fetch re-downloads (slow)
+python refresh_data.py
+python refresh_data.py --fetch
+
+# Dashboard (trading default OFF; parked banner + market state panel)
+python app.py   # http://127.0.0.1:8083
+```
+
 ---
 
 ## Backtest Usage

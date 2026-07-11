@@ -1,23 +1,39 @@
 import asyncio
+import json
+import os
 import threading
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
 import uvicorn
 
-from quant_engine import QuantEngine
+try:
+    from quant_engine import QuantEngine, CONFIG
+    engine = QuantEngine()
+    ENGINE_OK = True
+except Exception as _engine_err:
+    engine = None
+    CONFIG = None
+    ENGINE_OK = False
+    _ENGINE_IMPORT_ERROR = str(_engine_err)
 
-engine = QuantEngine()
+ROOT = os.path.dirname(os.path.abspath(__file__))
+MARKET_STATE_PATH = os.path.join(ROOT, "data", "market_state.json")
+
 
 def _run_engine():
+    if engine is None:
+        return
     asyncio.run(engine.run())
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    t = threading.Thread(target=_run_engine, daemon=True)
-    t.start()
+    if engine is not None:
+        t = threading.Thread(target=_run_engine, daemon=True)
+        t.start()
     yield
-    engine.running = False
+    if engine is not None:
+        engine.running = False
 
 app = FastAPI(title="AlphaSignals", lifespan=lifespan)
 
@@ -49,6 +65,18 @@ html,body{width:100vw;height:100vh;overflow:hidden;background:#07070f;font-famil
   filter:blur(1px);
 }
 .ceiling-title{color:#00d9e9;font-size:.8rem;letter-spacing:5px;text-transform:uppercase;font-weight:bold;z-index:1}
+.park-banner{
+  flex-shrink:0;height:28px;display:flex;align-items:center;justify-content:center;
+  background:linear-gradient(90deg,#2a1500,#3a2000,#2a1500);
+  border-bottom:1px solid #664400;color:#ffb300;font-size:.62rem;letter-spacing:2px;
+  text-transform:uppercase;font-weight:bold;
+}
+.ms-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px;font-size:.55rem}
+.ms-card{border:1px solid #1e1e30;border-radius:4px;padding:6px 8px;background:#0a0a12}
+.ms-sym{color:#00d9e9;letter-spacing:2px;margin-bottom:4px}
+.ms-row{display:flex;justify-content:space-between;gap:8px;color:#666;padding:1px 0}
+.ms-row b{color:#ccc;font-weight:normal}
+.ms-err{color:#ff1744}
 .ceiling-right{display:flex;gap:20px;z-index:1}
 .ceiling-stat{text-align:right}
 .ceiling-stat-label{font-size:.5rem;color:#2a2a4a;letter-spacing:2px;text-transform:uppercase}
@@ -243,6 +271,9 @@ html,body{width:100vw;height:100vh;overflow:hidden;background:#07070f;font-famil
       </div>
     </div>
   </div>
+  <div class="park-banner" id="park-banner">
+    RESEARCH PARKED — no validated edge · monitors only · see RESEARCH_MEMO.md
+  </div>
 
   <!-- CABIN -->
   <div class="cabin">
@@ -303,17 +334,21 @@ html,body{width:100vw;height:100vh;overflow:hidden;background:#07070f;font-famil
         </div>
       </div>
 
-      <!-- SIGNALS -->
+      <!-- MARKET STATE (non-alpha) -->
       <div class="monitor m-sig">
         <div class="mon-hdr">
-          <span>&#9670; Signal Feed</span>
-          <div class="mon-dot"></div>
+          <span>&#9670; Market State</span>
+          <div style="display:flex;align-items:center;gap:6px">
+            <span id="ms-age" style="font-size:.48rem;color:#554020;letter-spacing:1px">—</span>
+            <div class="mon-dot"></div>
+          </div>
         </div>
-        <div class="mon-body">
-          <div class="sig-log" id="sig-log">
-            <div class="sig-line hdr">
-              <span>Time</span><span>Symbol</span><span>Regime</span><span>ML</span><span>Action</span>
-            </div>
+        <div class="mon-body" style="overflow:auto">
+          <div id="ms-body" class="ms-grid">
+            <div class="pos-empty dim">Run: python market_state.py</div>
+          </div>
+          <div id="ms-disclaimer" style="font-size:.48rem;color:#443300;padding:4px 8px;letter-spacing:.5px">
+            INFORMATIONAL ONLY — not a trade signal
           </div>
         </div>
       </div>
@@ -678,14 +713,51 @@ function drawEquityChart(data) {
 let equityHistory = [];
 let tickerItems = {};
 
+function fmtZ(z) {
+  if (z === null || z === undefined || Number.isNaN(z)) return 'n/a';
+  const s = (z >= 0 ? '+' : '') + Number(z).toFixed(2);
+  return s;
+}
+
+function renderMarketState(ms) {
+  const body = document.getElementById('ms-body');
+  const ageEl = document.getElementById('ms-age');
+  const disc = document.getElementById('ms-disclaimer');
+  if (!ms || ms.error) {
+    body.innerHTML = `<div class="pos-empty dim">${(ms && ms.error) || 'No market_state.json'}</div>`;
+    return;
+  }
+  if (ageEl) ageEl.textContent = (ms.checked_at || '').slice(0, 16).replace('T', ' ') + 'Z';
+  if (disc) disc.textContent = ms.disclaimer || 'INFORMATIONAL ONLY — not a trade signal';
+  const ban = document.getElementById('park-banner');
+  if (ban && ms.research_parked) {
+    ban.textContent = 'RESEARCH PARKED — no validated edge · trading ' +
+      (ms.enable_trading ? 'ON (unsafe)' : 'OFF') + ' · see RESEARCH_MEMO.md';
+  }
+  const syms = ms.symbols || {};
+  body.innerHTML = Object.keys(syms).map(sym => {
+    const b = syms[sym] || {};
+    const row = (name, block) => {
+      if (!block) return '';
+      if (block.error) return `<div class="ms-row"><span>${name}</span><span class="ms-err">${block.error}</span></div>`;
+      return `<div class="ms-row"><span>${name}</span><b>z ${fmtZ(block.z)}</b></div>`;
+    };
+    return `<div class="ms-card"><div class="ms-sym">${sym}</div>` +
+      row('funding', b.funding) + row('dvol', b.dvol) + row('basis', b.basis) +
+      `</div>`;
+  }).join('') || '<div class="pos-empty dim">empty</div>';
+}
+
 async function fetchAll() {
   try {
-    const [status, trades, equityData, logData] = await Promise.all([
+    const [status, trades, equityData, logData, marketState] = await Promise.all([
       fetch('/api/status').then(r => r.json()),
       fetch('/api/trades').then(r => r.json()),
       fetch('/api/equity').then(r => r.json()),
       fetch('/api/log').then(r => r.json()),
+      fetch('/api/market-state').then(r => r.json()).catch(() => null),
     ]);
+    if (marketState) renderMarketState(marketState);
 
     const eq = status.equity || 0;
     const pnl = status.risk?.daily_pnl || 0;
@@ -704,7 +776,8 @@ async function fetchAll() {
     document.getElementById('eq-pos').textContent = status.risk?.open_positions ?? '—';
     document.getElementById('eq-trades').textContent = status.risk?.total_trades ?? '—';
     document.getElementById('eq-mode').textContent = (status.mode || 'paper').toUpperCase();
-    document.getElementById('dash-status').textContent = status.running ? 'LIVE' : 'STOPPED';
+    const st = status.running ? (status.enable_trading ? 'LIVE' : 'PAPER/PARK') : 'STOPPED';
+    document.getElementById('dash-status').textContent = st;
     document.getElementById('dash-circuit').textContent = status.risk?.circuit_breaker ? 'TRIPPED' : 'OK';
     document.getElementById('dash-circuit').style.color = status.risk?.circuit_breaker ? '#ff1744' : '#00ff41';
 
@@ -767,31 +840,7 @@ async function fetchAll() {
       }).join('');
     }
 
-    // Signal log
-    const logEl = document.getElementById('sig-log');
-    const hdr = logEl.querySelector('.hdr');
-    const lines = logData.slice().reverse().slice(0, 16);
-    logEl.innerHTML = '';
-    logEl.appendChild(hdr);
-    lines.forEach(l => {
-      const hasAction = l.action && l.action !== '—';
-      const actCls = l.action === 'LONG' ? 'sig-act-long' : l.action === 'SHORT' ? 'sig-act-short' : 'sig-act-none';
-      const scoreStr = l.score != null ? l.score.toFixed(2) : '—';
-      const htfCol = l.htf==='bull'?'#00ff41':l.htf==='bear'?'#ff1744':'#333';
-      const divCol = l.div==='bullish'?'#00ff41':l.div==='bearish'?'#ff1744':'#333';
-      const aiCls  = l.ai==='CONFIRM'?'ai-confirm':l.ai==='SKIP'?'ai-skip':'ai-neutral';
-      const div = document.createElement('div');
-      div.className = 'sig-line' + (hasAction ? ' new' : '');
-      div.style.gridTemplateColumns = '48px 50px 1fr 44px 48px 36px';
-      div.innerHTML = `
-        <span style="color:#332a1a">${l.ts}</span>
-        <span class="amber" style="font-size:.58rem">${l.symbol}</span>
-        <span class="sig-regime">${l.regime||'—'} <span style="color:${htfCol};font-size:.5rem">${l.htf||''}</span></span>
-        <span style="color:${divCol};font-size:.5rem">${l.div||'—'}${l.candle?' ·'+l.candle:''}</span>
-        <span class="${actCls}">${l.action||'—'}${l.score!=null?' '+scoreStr:''}</span>
-        <span class="${aiCls}" title="${l.ai_reason||''}">${l.ai||'—'}</span>`;
-      logEl.appendChild(div);
-    });
+    // Signal feed replaced by Market State panel (non-alpha product)
 
     // Trades
     const tradesEl = document.getElementById('trades-body');
@@ -925,12 +974,62 @@ requestAnimationFrame(loop);
 async def dashboard():
     return _DASHBOARD_HTML
 
+@app.get("/api/market-state")
+async def api_market_state():
+    if not os.path.exists(MARKET_STATE_PATH):
+        return JSONResponse({
+            "error": "missing data/market_state.json — run: python market_state.py",
+            "research_parked": True,
+        })
+    try:
+        with open(MARKET_STATE_PATH) as f:
+            return JSONResponse(json.load(f))
+    except Exception as e:
+        return JSONResponse({"error": str(e), "research_parked": True})
+
+@app.get("/api/park")
+async def api_park():
+    trading = False
+    parked = True
+    mode = "paper"
+    if CONFIG is not None:
+        trading = bool(getattr(CONFIG, "ENABLE_TRADING", False))
+        mode = getattr(CONFIG, "MODE", "paper")
+    try:
+        import yaml
+        with open(os.path.join(ROOT, "config", "config.yaml")) as f:
+            raw = yaml.safe_load(f) or {}
+        parked = bool(raw.get("research_parked", True))
+        trading = bool(raw.get("enable_trading", False))
+        mode = raw.get("mode", mode)
+    except Exception:
+        pass
+    return JSONResponse({
+        "research_parked": parked,
+        "enable_trading": trading,
+        "mode": mode,
+        "engine_ok": ENGINE_OK,
+        "memo": "RESEARCH_MEMO.md",
+        "disclaimer": "INFORMATIONAL ONLY — not a trade signal",
+    })
+
 @app.get("/api/status")
 async def api_status():
-    return JSONResponse(engine.get_status())
+    if engine is None:
+        return JSONResponse({
+            "running": False, "mode": "paper", "enable_trading": False,
+            "equity": 0, "research_parked": True,
+            "engine_error": globals().get("_ENGINE_IMPORT_ERROR", "engine unavailable"),
+        })
+    st = engine.get_status()
+    st["enable_trading"] = bool(getattr(CONFIG, "ENABLE_TRADING", False)) if CONFIG else False
+    st["research_parked"] = True
+    return JSONResponse(st)
 
 @app.get("/api/positions")
 async def api_positions():
+    if engine is None:
+        return JSONResponse([])
     return JSONResponse([
         {"symbol": p.symbol, "side": p.side, "qty": p.qty,
          "entry": p.entry_price, "stop_loss": p.stop_loss, "take_profit": p.take_profit}
@@ -939,30 +1038,48 @@ async def api_positions():
 
 @app.get("/api/trades")
 async def api_trades():
+    if engine is None:
+        return JSONResponse([])
     return JSONResponse(engine.risk.trade_log)
 
 @app.get("/api/equity")
 async def api_equity():
+    if engine is None:
+        return JSONResponse([])
     return JSONResponse(engine.executor.equity_history[-200:])
 
 @app.get("/api/log")
 async def api_log():
+    if engine is None:
+        return JSONResponse([])
     return JSONResponse(engine.signal_log[-40:])
 
 @app.get("/api/analytics")
 async def api_analytics():
+    if engine is None:
+        return JSONResponse({})
     return JSONResponse(engine.analyzer.analyze(engine.risk.trade_log))
 
 @app.get("/api/ai-log")
 async def api_ai_log():
+    if engine is None:
+        return JSONResponse([])
     return JSONResponse(engine.ai.commentary_log[-20:])
 
 @app.get("/api/ai-status")
 async def api_ai_status():
-    return JSONResponse({"enabled": engine.ai.enabled, "model": engine.ai.MODEL})
+    if engine is None:
+        return JSONResponse({"enabled": False, "model": None, "note": "experimental — not validated edge"})
+    return JSONResponse({
+        "enabled": engine.ai.enabled,
+        "model": engine.ai.MODEL,
+        "note": "experimental — not validated edge",
+    })
 
 @app.get("/api/feature-importance")
 async def api_feature_importance():
+    if engine is None:
+        return JSONResponse([])
     m = engine.ml_model
     if m is None:
         return JSONResponse([])
@@ -980,7 +1097,8 @@ async def api_feature_importance():
 
 if __name__ == "__main__":
     print("=" * 55)
-    print("  ALPHASIGNALS TRADING COCKPIT")
+    print("  ALPHASIGNALS COCKPIT (RESEARCH PARKED)")
     print("  http://localhost:8083")
+    print("  trading default OFF — monitors only")
     print("=" * 55)
     uvicorn.run(app, host="127.0.0.1", port=8083, log_level="warning")

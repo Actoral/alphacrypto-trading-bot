@@ -138,14 +138,28 @@ These are **what the project is for while alpha is parked**. No expectancy claim
 
 ### 6.4 Suggested non-alpha roadmap (build without reopening alpha)
 
-Priority order if product work continues:
+**Shipped (Phases 0–3, 2026-07-11):**
 
-1. **Read-only dashboard panels** — funding z, DVOL, basis, last sanity-check status, holdout seal badge (“no live edge”).
-2. **Research journal export** — one-click dump of last WF table + config hash into `logs/`.
-3. **Alert channels** — email/Telegram for *threshold crossings only*, copy: “informational, not a signal.”
-4. **Data freshness jobs** — cron: prices, funding, DVOL; fail loud if gap > N hours.
-5. **Paper blotter** — manual or semi-manual entries with mandatory reason codes (discretionary vs experimental).
-6. **No** TradingView/MT bridge until §7/§8 (or other) qualifies — still deferred.
+| Phase | Deliverable |
+|-------|-------------|
+| 0 | `enable_trading: false`, `research_parked: true`, parked banner, diagnostic park checks |
+| 1 | `market_state.py` → `data/market_state.json` (funding + DVOL + basis z) |
+| 2 | `refresh_data.py` freshness gates (+ optional `--fetch`) |
+| 3 | Dashboard `/api/market-state`, `/api/park`, Market State panel, engine-optional APIs |
+
+```bash
+python diagnostic.py
+python market_state.py
+python refresh_data.py          # exit 1 if stale
+python app.py                   # http://127.0.0.1:8083
+```
+
+**Still open:**
+
+1. **Phase 4** — webhook/Telegram for threshold crossings (log already informational).
+2. **Phase 5** — research journal export (`export_journal.py`).
+3. **Phase 6** — paper blotter with reason codes.
+4. **No** TradingView/MT bridge until §7/§8 qualifies — still deferred.
 
 ### 6.5 Explicit non-goals (while parked)
 

@@ -42,7 +42,7 @@ class Config:
     MODE: str = "paper"
     PAPER_BALANCE: float = 10000.0
     MAX_POSITION_USD: float = 50.0
-    ENABLE_TRADING: bool = True
+    ENABLE_TRADING: bool = False  # default off — research parked
     POLL_INTERVAL: int = 30
     RETRAIN_INTERVAL_HOURS: int = 24
     EVENTS_FILTER: bool = True
@@ -77,7 +77,7 @@ def _load_config() -> Config:
         MODE=raw.get("mode", "paper"),
         PAPER_BALANCE=raw.get("paper_balance", 10000.0),
         MAX_POSITION_USD=raw.get("max_position_usd", 50.0),
-        ENABLE_TRADING=raw.get("enable_trading", True),
+        ENABLE_TRADING=raw.get("enable_trading", False),
         POLL_INTERVAL=raw.get("poll_interval", 30),
         RETRAIN_INTERVAL_HOURS=raw.get("retrain_interval_hours", 24),
         EVENTS_FILTER=raw.get("events_filter", True),
