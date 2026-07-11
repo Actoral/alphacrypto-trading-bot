@@ -43,6 +43,12 @@ _None. Queue is open._
 
 ## REJECTED
 
+### TradingView / MetaTrader Integration
+- **Deferred:** Execution rails, not edge. Revisit only if a hypothesis qualifies walk-forward.
+- **Why not now:** Measured edge after two rigorous falsifications is zero. Execution multiplies edge — anything times zero.
+- **Additional blockers:** MetaTrader crypto = CFD brokers with spreads heavier than the 28 bps that already killed H1 and H2; most MT crypto CFD brokers don't serve US residents. TradingView webhooks introduce a signal-to-fill layer the backtest can't simulate, breaking the shared-code-path rule.
+- **When to revisit:** After a hypothesis clears walk-forward qualification and holdout. Then paper-trade it through the webhook/MT bridge before any live capital.
+
 ### Liquidation Cascade (OHLCV proxy)
 - **Rejected:** Same information family as H1. "Sharp drop + high volume" is computed from the same price/volume series as RSI, MACD, squeeze momentum. Not a new information source — disqualified on pre-registration grounds.
 - **Note:** Real liquidation data (raw forced-order feed) would be a different information source, but no historical archive is publicly accessible.
