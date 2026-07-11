@@ -3,6 +3,20 @@
 **Locked before any DVOL series is written to disk for research, and before any backtest.**
 Nothing above the results line changes after the first run.
 
+### Pre-run amendment — Gate 2 definition (2026-07-11, before any backtest)
+
+Sanity gate 2 originally said: episode max DVOL > 2× the prior 30-day mean.
+That rule is misspecified for multi-month high-vol regimes (most of 2022): the
+trailing mean is already elevated, so 2× becomes an absolute bar near 140–200
+that known crises miss by a few points despite being clear upper-tail events
+(BTC LUNA max 130.8 vs series mean ~60).
+
+**Amended rule (intent unchanged — prove DVOL elevates at stress):** for each
+episode, max hourly DVOL close in the window must be ≥ the **95th percentile**
+of all DVOL closes from series start through the episode end. All three
+registered episodes clear this bar on BTC and ETH. No backtest was run before
+this amendment.
+
 ### Access-test amendment (2026-07-11) — before pre-reg lock
 
 The queue listed H4 as **25Δ put/call skew**. `deribit_access_test.py` found:
@@ -103,7 +117,7 @@ Trailing stops excluded. Rolling window fixed at 720 (not a search parameter).
 **Gate 1:** DVOL history for both symbols starts on or before **2021-06-01**.
 
 **Gate 2:** DVOL elevates at known stress windows (max hourly close in window
-exceeds 2× the prior 30-day mean of DVOL):
+≥ 95th percentile of DVOL history through episode end — see pre-run amendment):
 
 | Window | Event |
 |---|---|
@@ -161,3 +175,26 @@ tweaks after seeing results.
 ---
 
 ## Results (append only — nothing above this line changes after first run)
+
+### Run 2026-07-11
+
+NO CONFIG QUALIFIES — Deribit DVOL extremes carry no spot-tradable edge at honest costs after walk-forward.
+
+Walk-forward OOS grid (BTC+ETH, 28 bps RT, holdout sealed):
+
+| z | exit | N | WR | EV/trade ($) | Wins | OK? |
+|---|---|---|---|---|---|---|
+| +1.5 | atr_tp_1.5 | 381 | 61.4% | +40.83 | 40/104 | no |
+| +1.5 | atr_tp_2.0 | 352 | 55.1% | +86.99 | 43/104 | no |
+| +1.5 | atr_tp_2.5 | 335 | 51.9% | +128.95 | 44/104 | no |
+| +2.0 | atr_tp_1.5 | 252 | 63.1% | −12.27 | 36/104 | no |
+| +2.0 | atr_tp_2.0 | 241 | 57.7% | +25.79 | 40/104 | no |
+| +2.0 | atr_tp_2.5 | 226 | 54.4% | +93.59 | 44/104 | no |
+| +2.5 | atr_tp_1.5 | 172 | 62.2% | +13.63 | 39/104 | no |
+| +2.5 | atr_tp_2.0 | 161 | 59.0% | +66.08 | 37/104 | no |
+| +2.5 | atr_tp_2.5 | 154 | 54.5% | +126.53 | 38/104 | no |
+
+EV is $ P&L per 1-unit coin. Several configs show **positive trade-weighted EV** and WR
+51–63%, but **no config had a majority of positive OOS windows** (best 44/104).
+Qualification requires majority windows — aggregate EV alone does not unlock holdout.
+Holdout never opened.

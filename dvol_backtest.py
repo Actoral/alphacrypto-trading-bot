@@ -1,0 +1,308 @@
+"""
+dvol_backtest.py — Walk-forward for Hypothesis 4: Deribit DVOL extremes.
+
+Pre-registration: hypothesis4_preregistration.md
+Signal: DVOL z-score crosses above threshold (options fear).
+Execution: long Coinbase spot. 9 configs (3 z × 3 ATR exits).
+
+Usage:
+    python dvol_backtest.py --dry-run
+    python dvol_backtest.py
+"""
+
+import argparse
+import os
+from datetime import datetime, timezone
+
+import pandas as pd
+
+from dvol_features import load_and_align, build_dvol_features, entry_signal
+
+COST_PER_SIDE  = 0.0014
+SL_ATR_MULT    = 2.0
+MAX_HOLD_BARS  = 72
+
+Z_THRESHOLDS   = [1.5, 2.0, 2.5]
+EXIT_MODES     = ["atr_tp_1.5", "atr_tp_2.0", "atr_tp_2.5"]
+
+HOLDOUT_START  = "2026-01-11"
+HOLDOUT_END    = "2026-07-11"
+
+TRAIN_BARS     = 180 * 24
+TEST_BARS      =  30 * 24
+
+SYMBOL_MAP = {
+    "BTC": {"cb": "data/prices/btc_1h.csv", "dvol": "data/dvol/btc_dvol_1h.csv"},
+    "ETH": {"cb": "data/prices/eth_1h.csv", "dvol": "data/dvol/eth_dvol_1h.csv"},
+}
+
+PREREGISTRATION = "hypothesis4_preregistration.md"
+
+
+def simulate(df: pd.DataFrame, z_threshold: float, exit_mode: str,
+             symbol: str = "") -> dict:
+    sigs  = entry_signal(df, z_threshold=z_threshold)
+    atr   = df["cb_atr"]
+    close = df["cb_close"]
+
+    trades, in_trade = [], False
+    entry_price = sl = tp = entry_bar = None
+    entry_idx = 0
+    tp_mult = float(exit_mode.split("_")[-1])
+
+    for i in range(1, len(df)):
+        bar   = df.index[i]
+        price = close.iloc[i]
+
+        if in_trade:
+            exit_reason = None
+            exit_price  = price
+
+            if price <= sl:
+                exit_reason, exit_price = "sl", sl
+            elif price >= tp:
+                exit_reason, exit_price = "tp", tp
+            elif i - entry_idx >= MAX_HOLD_BARS:
+                exit_reason = "timeout"
+
+            if exit_reason:
+                gross = (exit_price - entry_price) / entry_price
+                net   = gross - 2 * COST_PER_SIDE
+                trades.append({
+                    "entry_bar":   entry_bar,
+                    "exit_bar":    bar,
+                    "entry_price": entry_price,
+                    "exit_price":  exit_price,
+                    "exit_reason": exit_reason,
+                    "pnl":         net * entry_price,
+                    "pnl_pct":     net,
+                    "symbol":      symbol,
+                })
+                in_trade = False
+
+        if not in_trade and sigs.iloc[i - 1]:
+            a = atr.iloc[i]
+            if pd.isna(a) or a <= 0:
+                continue
+            entry_price = close.iloc[i]
+            sl          = entry_price - SL_ATR_MULT * a
+            tp          = entry_price + tp_mult * a
+            entry_bar   = bar
+            entry_idx   = i
+            in_trade    = True
+
+    return {"trades": trades}
+
+
+def _exit_breakdown(trades) -> str:
+    if not trades:
+        return "—"
+    t  = pd.DataFrame(trades)
+    sl = (t["exit_reason"] == "sl").sum()
+    tp = (t["exit_reason"] == "tp").sum()
+    to = (t["exit_reason"] == "timeout").sum()
+    tp_pct = int(tp / len(t) * 100) if len(t) else 0
+    return f"sl={sl} tp={tp}({tp_pct}%) to={to}"
+
+
+def print_metrics(trades, label: str = "") -> None:
+    if not trades:
+        print(f"  {label}: no trades")
+        return
+    t  = pd.DataFrame(trades)
+    n  = len(t)
+    wr = (t["pnl"] > 0).mean()
+    ev = t["pnl"].mean()
+    print(f"  {label}: N={n}  WR={wr:.1%}  EV/tr=${ev:+.2f}  {_exit_breakdown(trades)}")
+
+
+def walk_forward(df: pd.DataFrame, z_threshold: float, exit_mode: str,
+                 symbol: str = "") -> dict:
+    results, oos_trades = [], []
+    start = TRAIN_BARS
+    w     = 0
+
+    while start + TEST_BARS <= len(df):
+        window_df  = df.iloc[:start + TEST_BARS]
+        test_start = df.index[start]
+        test_end   = df.index[min(start + TEST_BARS - 1, len(df) - 1)]
+
+        res   = simulate(window_df, z_threshold, exit_mode, symbol)
+        t_all = pd.DataFrame(res["trades"])
+        if not t_all.empty:
+            t_oos = t_all[(t_all["entry_bar"] >= test_start) &
+                          (t_all["entry_bar"] <= test_end)]
+        else:
+            t_oos = t_all
+
+        ev  = t_oos["pnl"].mean()        if not t_oos.empty else float("nan")
+        wr  = (t_oos["pnl"] > 0).mean() if not t_oos.empty else float("nan")
+        n   = len(t_oos)
+        results.append((w + 1, test_start.strftime("%m-%d"),
+                        test_end.strftime("%m-%d"), n, wr, ev))
+        oos_trades.extend(t_oos.to_dict("records") if not t_oos.empty else [])
+
+        start += TEST_BARS
+        w     += 1
+
+    return {"windows": results, "oos_trades": oos_trades}
+
+
+def run_grid(data: dict) -> tuple:
+    print(f"\n{'='*76}")
+    print(f"  DVOL GRID × WALK-FORWARD SEARCH")
+    print(f"  Symbols: {list(data.keys())}  |  Costs: {COST_PER_SIDE*2*100:.2f}% RT  "
+          f"|  SL: {SL_ATR_MULT}×ATR  |  Max hold: {MAX_HOLD_BARS}h")
+    print(f"  Min OOS trades to qualify: 30")
+    print(f"{'='*76}")
+    print(f"\n  {'z':>5} {'exit':<14} {'N':>5} {'WR':>6} {'EV/tr':>8} "
+          f"{'Wins':>8} {'Exits':<30} {'OK?'}")
+    print(f"  {'-'*76}")
+
+    best_ev, winner = float("-inf"), None
+
+    for z in Z_THRESHOLDS:
+        for em in EXIT_MODES:
+            all_oos = []
+            win_windows, total_windows = 0, 0
+            for sym, df in data.items():
+                res = walk_forward(df, z, em, symbol=sym)
+                all_oos.extend(res["oos_trades"])
+                for _, _, _, n_w, wr_w, ev_w in res["windows"]:
+                    total_windows += 1
+                    if n_w > 0 and not pd.isna(ev_w) and ev_w > 0:
+                        win_windows += 1
+
+            t     = pd.DataFrame(all_oos) if all_oos else pd.DataFrame()
+            n     = len(t)
+            wr    = (t["pnl"] > 0).mean()       if not t.empty else float("nan")
+            ev    = t["pnl"].mean()              if not t.empty else float("nan")
+            exits = _exit_breakdown(all_oos)
+            maj   = win_windows > (total_windows / 2)
+            ok    = (not t.empty and n >= 30 and maj and
+                     not pd.isna(ev) and ev > 0)
+
+            wins_str = f"{win_windows}/{total_windows}"
+            ev_str   = f"${ev:+.2f}" if not pd.isna(ev) else "  N/A"
+            wr_str   = f"{wr:.1%}"   if not pd.isna(wr) else "  N/A"
+            print(f"  {z:>5} {em:<14} {n:>5}  {wr_str:>6}  {ev_str:>8}  "
+                  f"{wins_str:>6} {exits:<30} {'YES' if ok else 'no'}")
+
+            if ok and ev > best_ev:
+                best_ev, winner = ev, (z, em)
+
+    return winner
+
+
+def _append_result(result_text: str) -> None:
+    with open(PREREGISTRATION) as f:
+        content = f.read()
+    marker = "## Results (append only"
+    idx    = content.find(marker)
+    if idx == -1:
+        return
+    end_of_line = content.index("\n", idx)
+    with open(PREREGISTRATION, "w") as f:
+        f.write(content[:end_of_line + 1])
+        f.write(f"\n### Run {datetime.now(timezone.utc).strftime('%Y-%m-%d')}\n\n")
+        f.write(result_text + "\n")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    print("=" * 64)
+    print("  HYPOTHESIS 4: DERIBIT DVOL EXTREMES")
+    print(f"  Z-thresholds: {Z_THRESHOLDS}")
+    print(f"  Exit modes  : {EXIT_MODES}")
+    print(f"  Costs RT    : {COST_PER_SIDE*2*100:.2f}%  |  "
+          f"SL: {SL_ATR_MULT}×ATR  |  Max hold: {MAX_HOLD_BARS}h")
+    print(f"  Holdout     : {HOLDOUT_START} → {HOLDOUT_END} (LOCKED)")
+    print("=" * 64)
+
+    search_data, holdout_data = {}, {}
+    for sym, cfg in SYMBOL_MAP.items():
+        for path in [cfg["cb"], cfg["dvol"]]:
+            if not os.path.exists(path):
+                raise RuntimeError(
+                    f"\n  MISSING: {path}\n"
+                    f"  Run: python fetch_dvol.py / fetch_prices_coinbase.py\n"
+                )
+        df = build_dvol_features(load_and_align(cfg["cb"], cfg["dvol"]))
+        n  = len(df)
+        print(f"\n  ── {sym} ──")
+        print(f"  Aligned bars: {n:,}  "
+              f"[{df.index[0].date()} → {df.index[-1].date()}]")
+        print(f"  DVOL  mean={df['dvol'].mean():.2f}  "
+              f"std={df['dvol'].std():.2f}")
+
+        holdout_mask = (df.index >= HOLDOUT_START) & (df.index <= HOLDOUT_END)
+        search_df    = df[~holdout_mask]
+        holdout_df   = df[holdout_mask]
+        print(f"  Search: {len(search_df):,} bars  |  "
+              f"Holdout: {len(holdout_df):,} bars [LOCKED]")
+
+        if args.dry_run:
+            for z in Z_THRESHOLDS:
+                sigs = entry_signal(search_df, z_threshold=z)
+                print(f"    z≥{z}: {sigs.sum()} events in search window")
+
+        search_data[sym]  = search_df
+        holdout_data[sym] = holdout_df
+
+    if args.dry_run:
+        print("\n  Dry run complete — review event counts above.")
+        print("  If counts look reasonable, run: python dvol_backtest.py")
+        return
+
+    winner = run_grid(search_data)
+
+    if winner is None:
+        msg = ("NO CONFIG QUALIFIES — Deribit DVOL extremes carry no "
+               "spot-tradable edge at honest costs after walk-forward.")
+        print(f"\n  {msg}")
+        _append_result(msg)
+        print(f"\n  [Results appended to {PREREGISTRATION}]")
+        return
+
+    z_win, em_win = winner
+    print(f"\n  WINNER: z≥{z_win}  exit={em_win}")
+
+    print(f"\n{'='*76}")
+    print(f"  ONE-SHOT HOLDOUT  —  z≥{z_win}  exit={em_win}")
+    print(f"  This data was never seen during the grid search. One shot only.")
+    print(f"{'='*76}")
+
+    holdout_trades = []
+    for sym, df in holdout_data.items():
+        print(f"\n  ── {sym} ──")
+        res = simulate(df, z_win, em_win, symbol=sym)
+        holdout_trades.extend(res["trades"])
+        print_metrics(res["trades"], label=sym)
+
+    print(f"\n  HOLDOUT COMBINED")
+    print_metrics(holdout_trades)
+
+    t     = pd.DataFrame(holdout_trades) if holdout_trades else pd.DataFrame()
+    n_h   = len(t)
+    ev_h  = t["pnl"].mean() if not t.empty else float("nan")
+    passes = not t.empty and n_h >= 5 and not pd.isna(ev_h) and ev_h > 0
+
+    if passes:
+        verdict = (f"EDGE CONFIRMED. Winner: z≥{z_win}, exit={em_win}. "
+                   f"Holdout: N={n_h}, EV=${ev_h:+.2f}/trade. "
+                   f"Paper trade 30 days before live capital.")
+    else:
+        verdict = (f"HOLDOUT FAILED. Winner z≥{z_win}, exit={em_win} "
+                   f"did not hold in the 6-month holdout. "
+                   f"N={n_h}, EV=${ev_h:+.2f}/trade. No live capital.")
+
+    print(f"\n  VERDICT: {verdict}")
+    _append_result(verdict)
+    print(f"\n  [Results appended to {PREREGISTRATION}]")
+
+
+if __name__ == "__main__":
+    main()

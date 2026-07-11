@@ -93,6 +93,37 @@ A complete quantitative trading research framework for crypto — honest cost mo
 
 ---
 
+## Postmortem — Hypothesis 4: Deribit DVOL Extremes (2026-07-11)
+
+**Hypothesis tested:** When Deribit DVOL (options-implied vol index) prints an unusually high z-score, Coinbase spot recovers within 1–3 days more often than 28 bps RT costs consume. Free-path operationalization of options-market fear after historical 25Δ skew proved unavailable without paid vendors.
+
+**What was run:**
+- Spot long-only Coinbase, 1h bars aligned to DVOL 1h (2021-03-24 → 2026-07-10, ~46k bars/symbol)
+- DVOL via Deribit `public/get_volatility_index_data` (paginated, no key)
+- 3 z-thresholds (+1.5 / +2.0 / +2.5) × 3 ATR exits = 9 pre-registered configs
+- Edge-triggered entry on fear spike; SL 2×ATR; max hold 72h
+- Walk-forward OOS (180d train / 30d test) with locked 6-month holdout — never opened
+- Sanity gates passed (history from 2021-03; upper-tail DVOL at May 2021 / LUNA / FTX; 99.97% join retention)
+
+**Results (all 9 configs failed majority-window rule):**
+
+| Config | N | WR | EV/trade (1-unit $) | Wins |
+|---|---|---|---|---|
+| z≥+1.5, atr_tp_2.5 (best EV) | 335 | 51.9% | **+$128.95** | 44/104 |
+| z≥+2.5, atr_tp_2.5 | 154 | 54.5% | **+$126.53** | 38/104 |
+| z≥+2.0, atr_tp_2.5 | 226 | 54.4% | **+$93.59** | 44/104 |
+| z≥+2.0, atr_tp_1.5 | 252 | 63.1% | −$12.27 | 36/104 |
+
+**What the data showed:**
+- Unlike H2/H3, several configs had **positive trade-weighted OOS EV** after costs and WR 51–63%.
+- Sample size fine: 154–381 OOS trades.
+- **Stability failed:** no config had a majority of positive walk-forward windows (best 44/104 ≈ 42%). Edge is concentrated in a minority of regimes — not a reliably tradable rule under the pre-registered bar.
+- Holdout correctly stayed sealed. Positive aggregate EV without window majority is not a green light.
+
+**One-line verdict:** DVOL extremes show an intermittent positive tendency that does not clear walk-forward stability; no spot-tradable edge under pre-registered qualification. Holdout sealed.
+
+---
+
 ## What's Built
 
 | Component | File | Purpose |
@@ -102,6 +133,7 @@ A complete quantitative trading research framework for crypto — honest cost mo
 | Honest backtest | `backtest.py` | Per-side costs, funding, HTF lookahead fix, WF with holdout |
 | Funding features / backtest | `funding_features.py`, `funding_backtest.py` | H2 signal + walk-forward |
 | Basis features / backtest | `basis_features.py`, `basis_backtest.py` | H3 OKX–Coinbase basis + walk-forward |
+| DVOL features / backtest | `dvol_features.py`, `dvol_backtest.py`, `fetch_dvol.py` | H4 Deribit DVOL + walk-forward |
 | Model training | `models/train_model.py` | LightGBM retrain with AUC gate (new model must beat old on held-out 20%) |
 | Hyperparam search | `tune_lightgbm.py` | Optuna time-series CV for the LightGBM classifier |
 | Health check | `diagnostic.py` | Config/deps/model/API preflight before starting the engine |
@@ -118,9 +150,9 @@ A complete quantitative trading research framework for crypto — honest cost mo
 
 ---
 
-## Next Hypothesis
+## Next Hypothesis (when the itch returns)
 
-Three hypotheses falsified (price/volume, funding, cross-venue basis). **H4 is ACTIVE:** Deribit **DVOL extremes** → Coinbase spot long (pre-registered). Access test found free **25Δ skew history blocked**; DVOL 1h is free from 2021-03. See `hypothesis4_preregistration.md` and `deribit_access_test.py`. No DVOL research fetch or backtest until pre-reg is committed; then sanity gates → walk-forward only.
+Four hypotheses falsified under the pre-registered bar (price/volume, funding, basis, DVOL). H4 left a nuance: positive aggregate EV that failed majority-window stability — not tradable, not a license to curve-fit. Remaining free-ish paths: **H4b paid 25Δ skew** (own pre-reg + budget) or **on-chain / order-book** sources with a locked pre-reg before any fetch. Execution rails stay deferred.
 
 ---
 
@@ -146,4 +178,11 @@ python backtest.py --timeframe 1h --months 12 --mode spot
 python basis_sanity_check.py
 python basis_backtest.py --dry-run
 python basis_backtest.py
+
+# H4 Deribit DVOL extremes
+python deribit_access_test.py
+python fetch_dvol.py
+python dvol_sanity_check.py
+python dvol_backtest.py --dry-run
+python dvol_backtest.py
 ```
