@@ -3,6 +3,16 @@
 **Rule:** Nothing moves to ACTIVE until the current active hypothesis has a committed verdict.
 One hypothesis. One verdict. Then the next.
 
+**Global status (2026-07-11): RESEARCH PARKED**  
+See [`RESEARCH_MEMO.md`](RESEARCH_MEMO.md) for the final memo, non-alpha product scope, and the only reopen paths (futures/shorts; paid 25Δ skew).
+
+---
+
+## PARKED
+
+Alpha search under free public data + Coinbase spot + 28 bps + walk-forward bar is **closed**.
+No ACTIVE hypothesis. Do not start H5 without a new pre-registration and an explicit unpark decision.
+
 ---
 
 ## CLOSED
@@ -31,32 +41,41 @@ One hypothesis. One verdict. Then the next.
 
 ## ACTIVE
 
-_None. Queue is open._
+_None. Research parked._
 
 ---
 
-## QUEUED
+## REOPEN ONLY (documented in RESEARCH_MEMO.md — not queued for execution)
 
-### H4b — Deribit 25Δ Put/Call Skew (paid data only)
-- **Signal:** Extreme 25Δ put skew (put IV − call IV) → spot recovery.
-- **Blocker:** No free historical skew series from Deribit public API.
-- **Status:** Parked until a paid feed (Laevitas / Amberdata / Tardis) is justified. Own pre-reg required; not a post-hoc H4 swap.
-- **Note:** H4 (DVOL) showed positive aggregate EV that failed the majority-window rule — interesting but not license to mine skew without a locked pre-reg and paid data plan.
+### Path A — Futures + shorts
+- **Why different:** ~17 bps RT + funding; both tails tradable; not a free OHLCV remix.
+- **Requirement:** New pre-reg, venue/legal fixed, funding in cost model, same WF bar.
+- **Status:** Documented only. Do not implement until explicitly unparked.
 
-### H5 candidates (not ordered — pick one, pre-register, then fetch)
-- Order book imbalance (requires proprietary collection or paid L2 history)
-- On-chain flows (exchange netflow / stablecoin mint) with free public APIs if history is long enough
+### Path B — H4b Paid 25Δ put/call skew
+- **Why different:** Smile shape ≠ DVOL level; needs vendor history (Laevitas / Amberdata / Tardis).
+- **Requirement:** Budget + pilot + pre-reg before bulk research download; no threshold transfer from H4.
+- **Status:** Documented only. Do not buy data until explicitly unparked.
 
 ---
 
-## REJECTED
+## NON-ALPHA PRODUCT (allowed while parked)
+
+Monitors, dashboard, diagnostics, research harness — **no edge claim**.  
+Details: `RESEARCH_MEMO.md` §6.
+
+---
+
+## REJECTED / DEFERRED
 
 ### TradingView / MetaTrader Integration
 - **Deferred:** Execution rails, not edge. Revisit only if a hypothesis qualifies walk-forward.
-- **Why not now:** Measured edge after four rigorous falsifications is zero under the pre-registered qualification bar. Execution multiplies edge — anything times zero.
-- **Additional blockers:** MetaTrader crypto = CFD brokers with spreads heavier than the 28 bps that already killed H1–H3; most MT crypto CFD brokers don't serve US residents. TradingView webhooks introduce a signal-to-fill layer the backtest can't simulate, breaking the shared-code-path rule.
-- **When to revisit:** After a hypothesis clears walk-forward qualification and holdout. Then paper-trade it through the webhook/MT bridge before any live capital.
+- **Why not now:** Four falsifications under the qualification bar. Execution multiplies edge — anything times zero.
+- **When to revisit:** After walk-forward + holdout + 30-day paper on a *new* qualified hypothesis.
 
 ### Liquidation Cascade (OHLCV proxy)
-- **Rejected:** Same information family as H1. "Sharp drop + high volume" is computed from the same price/volume series as RSI, MACD, squeeze momentum. Not a new information source — disqualified on pre-registration grounds.
-- **Note:** Real liquidation data (raw forced-order feed) would be a different information source, but no historical archive is publicly accessible.
+- **Rejected:** Same information family as H1.
+- **Note:** Raw liquidation feeds would be different; no free historical archive used here.
+
+### Free OHLCV / funding / basis / DVOL variants
+- **Rejected while parked:** Same families as H1–H4. Remixes are not new information.

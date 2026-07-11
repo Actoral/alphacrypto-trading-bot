@@ -2,6 +2,11 @@
 
 A complete quantitative trading research framework for crypto — honest cost model, stable regime detection, walk-forward validation with holdout discipline.
 
+**Status: RESEARCH PARKED (2026-07-11).**  
+Four hypotheses falsified under the pre-registered bar. No live edge claim.  
+→ **Canonical write-up:** [`RESEARCH_MEMO.md`](RESEARCH_MEMO.md) (findings, non-alpha product features, futures/shorts reopen path, paid 25Δ skew path).  
+→ **Queue:** [`HYPOTHESIS_QUEUE.md`](HYPOTHESIS_QUEUE.md)
+
 ---
 
 ## Postmortem
@@ -150,9 +155,16 @@ A complete quantitative trading research framework for crypto — honest cost mo
 
 ---
 
-## Next Hypothesis (when the itch returns)
+## Parked — what happens next
 
-Four hypotheses falsified under the pre-registered bar (price/volume, funding, basis, DVOL). H4 left a nuance: positive aggregate EV that failed majority-window stability — not tradable, not a license to curve-fit. Remaining free-ish paths: **H4b paid 25Δ skew** (own pre-reg + budget) or **on-chain / order-book** sources with a locked pre-reg before any fetch. Execution rails stay deferred.
+Alpha research is **closed** under free data + spot + 28 bps. See [`RESEARCH_MEMO.md`](RESEARCH_MEMO.md).
+
+| Track | Action |
+|-------|--------|
+| **Non-alpha product** | Monitors, dashboard, diagnostics, research harness — no edge claims (§6 of memo) |
+| **Reopen A** | Futures + shorts — new pre-reg only (§7) |
+| **Reopen B** | Paid 25Δ skew — budget + pre-reg only (§8) |
+| **Do not** | Remix H1–H4 free signals; open sealed holdouts; trade live on these configs |
 
 ---
 
