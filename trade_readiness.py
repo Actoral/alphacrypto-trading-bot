@@ -160,6 +160,32 @@ def run_checks(live_probe: bool = True) -> list[Check]:
     if live_probe:
         checks.extend(asyncio.run(_probe_venues(venue)))
 
+    # ── Bridges (TradingView / MetaTrader) ────────────────────────────────
+    bridges = cfg.get("bridges") or {}
+    tok = (
+        os.getenv("BRIDGE_TOKEN")
+        or os.getenv("TV_WEBHOOK_TOKEN")
+        or str(bridges.get("token") or "")
+    ).strip()
+    checks.append(Check(
+        "bridge_token",
+        bool(tok) and len(tok) >= 8,
+        "both",
+        "BRIDGE_TOKEN set" if tok else "missing — TV/MT webhooks will 401 (set in .env)",
+    ))
+    checks.append(Check(
+        "bridges_enabled",
+        bool(bridges.get("enabled", True)),
+        "both",
+        "bridges.enabled in config",
+    ))
+    checks.append(Check(
+        "bridge_docs",
+        (ROOT / "BRIDGES.md").exists(),
+        "both",
+        "BRIDGES.md",
+    ))
+
     # ── Paper trading path ──────────────────────────────────────────────────
     enable_paper = bool(trading.get("enable_paper", True))
     checks.append(Check(

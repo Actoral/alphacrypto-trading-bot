@@ -198,6 +198,12 @@ python trade_readiness.py              # prints WHAT'S STILL MISSING FOR LIVE
 python trade_readiness.py --paper-smoke
 # Paper: mode=paper + trading.enable_paper=true (default) → python main.py
 # Live: see TRADING_SETUP.md — needs Coinbase keys; Binance geo-blocked here
+
+# TradingView + MetaTrader bridges (see BRIDGES.md)
+# export BRIDGE_TOKEN=... then python app.py
+# TV webhook: POST /api/tv/webhook
+# MT poll:    GET  /api/mt/signals/pending?token=...
+# EA sample:  bridges/metatrader/AlphaCryptoBridge.mq5
 ```
 
 ---

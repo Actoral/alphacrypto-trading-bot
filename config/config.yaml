@@ -67,6 +67,17 @@ monitor:
 alerts:
   dedup_hours: 8
 
+# TradingView + MetaTrader bridges (see BRIDGES.md)
+# Set BRIDGE_TOKEN in .env — empty token rejects all webhooks
+bridges:
+  enabled: true
+  token: ""                    # prefer env BRIDGE_TOKEN
+  tradingview:
+    enabled: true
+  metatrader:
+    enabled: true
+    queue_outbound: true       # also push routed signals to MT poll queue
+
 # Regime gate: only generate signals in these market regimes
 # Removes trending_up (20% WR), trending_down (21%), mean_reverting (0%)
 regime_gate:

@@ -69,9 +69,9 @@ Details: `RESEARCH_MEMO.md` §6.
 ## REJECTED / DEFERRED
 
 ### TradingView / MetaTrader Integration
-- **Deferred:** Execution rails, not edge. Revisit only if a hypothesis qualifies walk-forward.
-- **Why not now:** Four falsifications under the qualification bar. Execution multiplies edge — anything times zero.
-- **When to revisit:** After walk-forward + holdout + 30-day paper on a *new* qualified hypothesis.
+- **Status:** **Implemented as rails** (2026-07-11) — see `BRIDGES.md`, `bridges/`, `POST /api/tv/webhook`, MT EA poll.
+- **Still not edge:** H1–H4 falsified; bridges only move external signals into Executor under arming locks.
+- **Caveats:** TV webhook path ≠ Pine backtest fills; MT crypto often CFD with wide spreads; set `BRIDGE_TOKEN`.
 
 ### Liquidation Cascade (OHLCV proxy)
 - **Rejected:** Same information family as H1.

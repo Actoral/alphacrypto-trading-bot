@@ -3,7 +3,7 @@ import json
 import os
 import threading
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Header, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 import uvicorn
 
@@ -988,6 +988,130 @@ requestAnimationFrame(loop);
 @app.get("/", response_class=HTMLResponse)
 async def dashboard():
     return _DASHBOARD_HTML
+
+
+# ── TradingView + MetaTrader bridges ─────────────────────────────────────────
+
+def _extract_token(request_headers, body: dict, query_token: str = None) -> str:
+    auth = request_headers.get("authorization") or request_headers.get("Authorization") or ""
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return (
+        query_token
+        or request_headers.get("x-bridge-token")
+        or (body or {}).get("token")
+        or ""
+    )
+
+
+@app.post("/api/tv/webhook")
+async def tradingview_webhook(request: Request):
+    """TradingView alert webhook. JSON body + token (body/header/query)."""
+    from bridges.signal_router import normalize_signal, route_signal, verify_token
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    token = _extract_token(request.headers, body, request.query_params.get("token"))
+    if not verify_token(token):
+        return JSONResponse({"ok": False, "error": "unauthorized — set BRIDGE_TOKEN"}, status_code=401)
+
+    sig = normalize_signal(body, source="tradingview")
+    if not sig:
+        return JSONResponse({
+            "ok": False,
+            "error": "could not parse signal — need symbol + action (buy/sell)",
+            "received_keys": list(body.keys())[:20],
+        }, status_code=400)
+
+    result = await route_signal(sig, engine=engine, also_queue_mt=True)
+    return JSONResponse(result.to_dict(), status_code=200 if result.ok else 500)
+
+
+@app.post("/api/mt/webhook")
+async def metatrader_webhook(request: Request):
+    """MetaTrader / EA → engine (same schema as TradingView)."""
+    from bridges.signal_router import normalize_signal, route_signal, verify_token
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    token = _extract_token(request.headers, body, request.query_params.get("token"))
+    if not verify_token(token):
+        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+
+    sig = normalize_signal(body, source="metatrader")
+    if not sig:
+        return JSONResponse({"ok": False, "error": "need symbol + action"}, status_code=400)
+
+    # Inbound from MT: execute on our engine; do not re-queue to MT
+    result = await route_signal(sig, engine=engine, also_queue_mt=False)
+    return JSONResponse(result.to_dict(), status_code=200 if result.ok else 500)
+
+
+@app.get("/api/mt/signals/pending")
+async def mt_signals_pending(token: str = Query(default="")):
+    """EA polls this for outbound signals (TV/engine → MT)."""
+    from bridges.signal_router import verify_token, mt_pending
+
+    if not verify_token(token):
+        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+    rows = mt_pending(50)
+    return JSONResponse({"ok": True, "count": len(rows), "signals": rows})
+
+
+@app.post("/api/mt/signals/ack")
+async def mt_signals_ack(request: Request):
+    from bridges.signal_router import verify_token, mt_ack
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    token = _extract_token(request.headers, body if isinstance(body, dict) else {}, None)
+    if not verify_token(token):
+        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+    sid = (body or {}).get("id") or (body or {}).get("signal_id")
+    if not sid:
+        return JSONResponse({"ok": False, "error": "id required"}, status_code=400)
+    ok = mt_ack(str(sid), status=str((body or {}).get("status") or "acked"),
+                detail=str((body or {}).get("detail") or ""))
+    return JSONResponse({"ok": ok, "id": sid})
+
+
+@app.get("/api/bridges/status")
+async def bridges_status():
+    from bridges.signal_router import expected_token, mt_pending, LOG_PATH, MT_QUEUE_PATH
+    import yaml
+    bridges = {}
+    try:
+        with open(os.path.join(ROOT, "config", "config.yaml")) as f:
+            bridges = (yaml.safe_load(f) or {}).get("bridges") or {}
+    except Exception:
+        pass
+    tok = expected_token()
+    return JSONResponse({
+        "enabled": bridges.get("enabled", True),
+        "token_configured": bool(tok),
+        "tradingview": bridges.get("tradingview", {}),
+        "metatrader": bridges.get("metatrader", {}),
+        "mt_pending": len(mt_pending(100)),
+        "log_path": "data/bridge_signals.jsonl",
+        "mt_queue_path": "data/mt_signal_queue.json",
+        "endpoints": {
+            "tv_webhook": "POST /api/tv/webhook",
+            "mt_webhook": "POST /api/mt/webhook",
+            "mt_pending": "GET /api/mt/signals/pending?token=...",
+            "mt_ack": "POST /api/mt/signals/ack",
+        },
+        "docs": "BRIDGES.md",
+    })
 
 @app.get("/api/market-state")
 async def api_market_state():
