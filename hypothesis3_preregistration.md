@@ -2,6 +2,22 @@
 
 **Locked before any backtest run. Nothing above the results line changes after the first run.**
 
+### Pre-run amendments (both made before any data was touched; commit d0f4d69 predates results)
+
+**Amendment 1 — Sign convention:** The Definitions section below writes basis as
+`(okx_close - cb_close) / cb_close` with positive thresholds (+1.0/+1.5/+2.0).
+The implementation in `basis_features.py` uses the equivalent form
+`(cb_close - okx_close) / okx_close` with sign-flipped thresholds (-1.0/-1.5/-2.0).
+These are identical signals — the crossing event and trade direction are unchanged.
+Code conforms to the pre-registration intent; this note documents the operationalization
+so the audit trail is unambiguous.
+
+**Amendment 2 — Rolling window:** Pre-registration specified 24h (24 prints). Amended to
+720 prints (30 days × 24 h/day at 1h resolution). Rationale: H2 used a 30-calendar-day
+window (90 prints at 8h cadence); 720 prints keeps the calendar window identical to H2's
+convention rather than matching its bar count. A 24-print window on 1h data is too short
+to distinguish signal from noise at the basis timescale.
+
 ---
 
 ## Hypothesis
@@ -20,9 +36,15 @@ from H1 (price-derived indicators) and H2 (funding rates).
 crosses above a threshold (edge-triggered). Signal fires on the crossing bar, not on every
 bar while above threshold.
 
-**Direction:** Long only. OKX premium → buy Coinbase, expecting catch-up. OKX discount
-is not traded (spot long-only; a discount would predict Coinbase decline, which is not
-actionable here).
+**Direction:** Long only. The basis signal is plausibly symmetric — an OKX premium
+(negative z-score under the implementation convention) suggests offshore demand leading;
+a Coinbase premium (positive z-score) suggests US buying pressure leading, which
+historically characterizes episodes like May 2021 where US retail drove the move.
+On spot long-only, only the OKX-premium tail is tradable: when OKX leads up, buy
+Coinbase expecting catch-up. The Coinbase-premium tail (positive z) is observed but
+not traded — it would predict Coinbase mean-reverting downward, which requires a short.
+This asymmetry is pre-committed: we test one tail only, and absence of edge in that
+tail is not evidence about the other.
 
 **Known confound — USDT/USD peg:** OKX prices in USDT, Coinbase in USD. The USDT peg
 can deviate 20–100 bps from USD during stress events — the same periods where the basis
@@ -36,23 +58,22 @@ peg noise rather than demand differential, and the result should be interpreted 
 ## Definitions
 
 **Basis:** `(okx_close - cb_close) / cb_close` computed on aligned 1h bars.
+Implemented as `(cb_close - okx_close) / okx_close` with sign-flipped thresholds —
+see Amendment 1 above.
 
 **Alignment:** Direct timestamp merge on UTC 1h bar close times (both exchanges close
 1h bars at the same UTC boundary). `merge_asof(direction="backward")` as a safety net
 for any timestamp misalignment.
 
-**Z-score:** Rolling z-score of basis over a fixed 24h window (24 prints). Reasoning:
-the basis between two spot venues is driven by short-term arbitrage pressure that resolves
-within hours, not days. A longer window would average away the signal; a shorter window
-would be dominated by tick noise. 24h is not a search parameter — it is a pre-registered
-assumption about the signal's natural timescale.
+**Z-score:** Rolling z-score of basis over a fixed 720-print window (30 days at 1h
+resolution) — see Amendment 2 above. Not a search parameter.
 
 `shift(1)` applied to z-score so each bar is judged against prior context only — no
 lookahead.
 
-**Signal (edge-triggered):** True only on the first bar where z-score crosses above
-threshold from below.
-`signal = (z >= threshold) & (z.shift(1) < threshold)`
+**Signal (edge-triggered):** True only on the first bar where z-score crosses below
+threshold (OKX-premium event). Under the implementation sign convention:
+`signal = (z <= threshold) & (z.shift(1) > threshold)`  where threshold is negative.
 One entry per crossing event.
 
 **Entry:** Next bar's open after signal bar.
@@ -70,10 +91,10 @@ Applied on Coinbase only — OKX is signal source, not execution venue.
 
 3 z-score thresholds × 3 exit modes = **9 configurations total**. No expansion permitted.
 
-**Z-score thresholds (OKX premium signal):**
-- +1.0
-- +1.5
-- +2.0
+**Z-score thresholds (OKX premium signal — negative under implementation convention):**
+- −1.0  (registered as +1.0; sign-flipped per Amendment 1)
+- −1.5  (registered as +1.5)
+- −2.0  (registered as +2.0)
 
 **Exit modes (ATR-based take-profit):**
 - `atr_tp_1.5` — TP at entry + 1.5 × ATR
@@ -83,7 +104,7 @@ Applied on Coinbase only — OKX is signal source, not execution venue.
 Trailing stops excluded: H2 showed trailing stops produce near-100% stop-out rates on
 mean-reversion signals. ATR TP only.
 
-**Rolling window:** 24h (fixed, not a search parameter — see Definitions).
+**Rolling window:** 720 prints / 30 days (fixed, not a search parameter — see Amendment 2).
 
 ---
 
