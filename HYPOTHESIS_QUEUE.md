@@ -26,17 +26,22 @@ One hypothesis. One verdict. Then the next.
 
 ## ACTIVE
 
-_None. Queue is open._
+### H4 — Deribit DVOL Extremes (options fear → spot long)
+- **Signal:** Hourly DVOL z-score crosses above +1.5 / +2.0 / +2.5 → long Coinbase spot; ATR TP grid; 28 bps RT.
+- **Why genuine:** Options-implied vol (Deribit DVOL) is a different information family from H1–H3.
+- **Access test:** `deribit_access_test.py` — free API OK; **25Δ skew history BLOCKED** (no free archive); **DVOL 1h OK from 2021-03-24** BTC+ETH.
+- **Operationalization:** Queued item was 25Δ put/call skew; free path is DVOL. Pure skew deferred to a future paid-data hypothesis.
+- **Status:** Pre-registered. **Do not fetch research CSVs or backtest until this commit is on the record.** Next: fetch DVOL → sanity gates → `dvol_backtest.py` walk-forward.
+- **Files:** `hypothesis4_preregistration.md`, `deribit_access_test.py`
 
 ---
 
 ## QUEUED
 
-### H4 — Deribit Options Put/Call Skew
-- **Signal:** Extreme put skew (25-delta put IV >> call IV) signals excess fear; price recovers within 24–48h.
-- **Why genuine:** Options market participants are distinct from spot/perp traders; implied vol skew reflects different positioning than funding rates or cross-venue basis.
-- **Data available:** Deribit has a public API with historical options data; needs access verification.
-- **Status:** Needs access test + pre-registration before any data fetch or backtest.
+### H4b — Deribit 25Δ Put/Call Skew (paid data only)
+- **Signal:** Extreme 25Δ put skew (put IV − call IV) → spot recovery.
+- **Blocker:** No free historical skew series from Deribit public API.
+- **Status:** Parked until a paid feed (Laevitas / Amberdata / Tardis) is justified. Own pre-reg required; not a post-hoc H4 swap.
 
 ---
 

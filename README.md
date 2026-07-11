@@ -118,9 +118,9 @@ A complete quantitative trading research framework for crypto — honest cost mo
 
 ---
 
-## Next Hypothesis (when the itch returns)
+## Next Hypothesis
 
-Three hypotheses tested, all falsified at honest costs (price/volume signals, funding extremes, cross-venue basis). Remaining queue: **H4 — Deribit options put/call skew** (needs access test + pre-registration). Alternatives still in the cheap-path category: on-chain data or order book imbalance. Any next attempt requires a new information source and a new pre-registration before any backtest runs.
+Three hypotheses falsified (price/volume, funding, cross-venue basis). **H4 is ACTIVE:** Deribit **DVOL extremes** → Coinbase spot long (pre-registered). Access test found free **25Δ skew history blocked**; DVOL 1h is free from 2021-03. See `hypothesis4_preregistration.md` and `deribit_access_test.py`. No DVOL research fetch or backtest until pre-reg is committed; then sanity gates → walk-forward only.
 
 ---
 
