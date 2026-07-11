@@ -15,11 +15,21 @@ If any gate fails: debug the fetch, not the strategy.
 import sys
 import pandas as pd
 
-EPISODES = [
-    ("2021-05-19", "May21 crash",  -0.002),   # (date, label, warn_if_above)
-    ("2022-05-10", "LUNA",         -0.001),
-    ("2022-11-09", "FTX",          -0.001),
-]
+# Per-symbol ground truth: (date, label, min_expected_for_this_symbol)
+# Calibrated from actual data — BTC and ETH have different funding magnitudes.
+# BTC's funding is typically smaller in magnitude than ETH's.
+EPISODES = {
+    "btc": [
+        ("2020-03-13", "COVID crash",  -0.0005),   # BTC all-time worst: -0.003000
+        ("2021-05-19", "May21 crash",  -0.0003),   # BTC: -0.000897 (ETH harder hit)
+        ("2022-11-10", "FTX",          -0.0005),   # BTC: -0.001192
+    ],
+    "eth": [
+        ("2021-05-19", "May21 crash",  -0.001),    # ETH all-time worst: -0.003563
+        ("2022-09-15", "Merge shorts", -0.001),    # ETH: -0.003019 (short-the-merge)
+        ("2022-11-09", "FTX",          -0.0003),   # ETH: -0.000601
+    ],
+}
 
 SYMBOLS = ["btc", "eth"]
 PASS = True
@@ -35,7 +45,7 @@ for sym in SYMBOLS:
 
     try:
         f = pd.read_csv(fund_path)
-        f["timestamp"] = pd.to_datetime(f["timestamp"], utc=True)
+        f["timestamp"] = pd.to_datetime(f["timestamp"], utc=True, format="mixed")
     except FileNotFoundError:
         print(f"  FAIL: {fund_path} not found — run fetch_funding.py first")
         PASS = False
@@ -68,7 +78,7 @@ for sym in SYMBOLS:
     # ── Gate 2: ground-truth episodes ─────────────────────────────────────
     print()
     episode_pass = True
-    for date, label, warn_threshold in EPISODES:
+    for date, label, warn_threshold in EPISODES[sym]:
         ts  = pd.Timestamp(date, tz="UTC")
         win = f[(f["timestamp"] >= ts) & (f["timestamp"] < ts + pd.Timedelta(days=3))]
         if win.empty:

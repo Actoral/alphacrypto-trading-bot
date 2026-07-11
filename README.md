@@ -30,6 +30,38 @@ A complete quantitative trading research framework for crypto — honest cost mo
 
 ---
 
+## Postmortem — Hypothesis 2: Funding Rate Extremes (2026-07-10)
+
+**Hypothesis tested:** When Binance USDT-M perpetual funding is extremely negative (z-score ≤ −2.0 on 30-day rolling window), spot price mean-reverts upward over the following 1–3 days more often than costs consume. Signal from Binance perps; execution on Coinbase spot (US-legal venue match).
+
+**What was run:**
+- Spot long-only, 1h bars, Coinbase prices (2019-09-01 → 2026-07-10, 60k bars/symbol)
+- Funding: Binance USDT-M perps via data.binance.vision, 7,119 prints/symbol
+- 3 z-score thresholds × 5 exit modes = 15 pre-registered configs
+- Edge-triggered entry (one trade per extreme event, not one per bar-while-extreme)
+- Walk-forward OOS with locked 6-month holdout — never opened, nothing qualified
+- Cost model: 28 bps round-trip
+- Ground-truth episodes confirmed in data: COVID crash, May 2021, LUNA, FTX
+
+**Results (all 15 configs failed):**
+
+| Config | N | WR | EV/trade |
+|---|---|---|---|
+| z≤−2.5, atr_tp_2.5 (best) | 169 | 51.5% | −$0.01 |
+| z≤−2.5, atr_tp_2.0 | 172 | 55.8% | −$0.08 |
+| z≤−2.0, atr_tp_2.5 | 277 | 48.7% | −$0.07 |
+| trailing stop configs | 175–539 | 21–35% | −$0.29 to −$0.47 |
+
+**What the data showed:**
+- Directional tendency is real — ATR-TP configs hit 47–59% WR, above chance. Mean reversion after funding extremes happens.
+- 28 bps round-trip cost consumes it entirely. The closest config (z≤−2.5, atr_tp_2.5) lands at −$0.01/trade after costs.
+- Trailing stops fatal: nearly 100% of exits were stop-outs. The signal's edge lives in a narrow window that trailing logic can't hold.
+- Sample size was not the issue: 169–539 OOS trades per config.
+
+**One-line verdict:** Funding extremes carry a real directional signal, but not large enough to survive honest spot execution costs at any pre-registered configuration.
+
+---
+
 ## What's Built
 
 | Component | File | Purpose |
@@ -50,7 +82,7 @@ A complete quantitative trading research framework for crypto — honest cost mo
 
 ## Next Hypothesis (when the itch returns)
 
-The cheapest next test is sitting in the file tree: 1h bars against the same framework. Targets are reachable relative to costs at that resolution, regime dwell time is longer (the HMM has more signal), and the walk-forward has 12 months to work with instead of 55 days. Same `backtest.py`, one flag change.
+Two hypotheses tested, both falsified at honest costs. The cheapest remaining path is an alternative signal source — on-chain data, order book imbalance, or options flow — rather than more permutations of price-derived signals. Any next attempt requires a new data source and a new pre-registration before any backtest runs.
 
 ---
 

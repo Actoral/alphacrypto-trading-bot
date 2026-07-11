@@ -30,7 +30,6 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(__file__))
-from quant_engine import DataPipeline
 from funding_features import build_funding_features, entry_signal
 
 COST_PER_SIDE = 0.0014      # 10 bps fee + 3 bps slip + 1 bp spread
@@ -60,37 +59,30 @@ SYMBOL_MAP = {
 
 def load_funding(path: str) -> pd.DataFrame:
     df = pd.read_csv(path)
-    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True, format="mixed")
     return df.sort_values("timestamp").reset_index(drop=True)
 
 
 def load_price_bars(sym_cfg: dict) -> pd.DataFrame:
     """
-    Load 1h OHLCV bars. Prefers the full-history CSV from fetch_prices.py.
-    Hard-fails if that CSV is missing — a silent yfinance fallback would
-    silently cap at 730 days and miss the 2021-2022 episodes that are the
-    ground truth for this hypothesis.
+    Load 1h OHLCV+ATR bars from the full-history CSV (fetch_prices_coinbase.py).
+    Hard-fails if CSV is missing — yfinance fallback is intentionally absent
+    because it caps at 730 days and silently omits May 2021, LUNA, and FTX.
+
+    The funding sim only needs Open/High/Low/Close/atr — no technical indicators.
+    engineer_features() is skipped here; it's not needed and would slow startup.
     """
     price_path = sym_cfg["prices"]
     if not os.path.exists(price_path):
         raise RuntimeError(
             f"\n  MISSING: {price_path}\n"
-            f"  Run:  python fetch_prices.py\n"
-            f"  (yfinance fallback is intentionally disabled — it caps at 730 days\n"
-            f"   and silently omits May 2021, LUNA May 2022, and FTX Nov 2022.)"
+            f"  Run:  python fetch_prices_coinbase.py\n"
+            f"  (yfinance fallback disabled — caps at 730 days, misses 2021-2022 episodes)"
         )
 
     df = pd.read_csv(price_path)
     df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
     df = df.set_index("timestamp").sort_index()
-
-    # engineer_features expects standard OHLCV column names; CSV already has them
-    dp = DataPipeline()
-    df = dp.engineer_features(df)
-    if df.index.tz is None:
-        df.index = df.index.tz_localize("UTC")
-    else:
-        df.index = df.index.tz_convert("UTC")
     return df
 
 
@@ -119,7 +111,7 @@ def _exit_price_and_reason(bar_high, bar_low, bar_close,
     return None, None, new_peak, sl
 
 
-def simulate(df: pd.DataFrame, funding: pd.DataFrame,
+def simulate(df: pd.DataFrame,
              z_threshold: float, exit_mode: str,
              symbol: str = "") -> dict:
     """
@@ -128,8 +120,9 @@ def simulate(df: pd.DataFrame, funding: pd.DataFrame,
     df      : 1h price bars with engineer_features() applied
     funding : raw funding CSV (timestamp, funding_rate)
     """
-    feats  = build_funding_features(df, funding)
-    sigs   = entry_signal(feats, z_threshold=z_threshold)
+    # df already has funding_z merged (done once in main() before slicing)
+    feats = df
+    sigs  = entry_signal(feats, z_threshold=z_threshold)
 
     trades = []
     equity = 10_000.0
@@ -275,7 +268,7 @@ def walk_forward(df: pd.DataFrame, funding: pd.DataFrame,
         test_start = df.index[start]
         test_end   = df.index[min(start + test_bars - 1, len(df) - 1)]
 
-        res = simulate(window_df, funding, z_threshold, exit_mode, symbol)
+        res = simulate(window_df, z_threshold, exit_mode, symbol)
         # Filter to only trades that ENTERED within the test window
         t_all  = pd.DataFrame(res["trades"])
         if not t_all.empty:
@@ -402,7 +395,6 @@ def main():
     print("=" * 62)
 
     # ── Load data ──────────────────────────────────────────────────────────
-    dp = DataPipeline()
     all_data    = {}
     funding_map = {}
 
@@ -485,7 +477,7 @@ def main():
     holdout_trades = []
     for sym, df in holdout_data.items():
         print(f"\n  ── {sym} ──")
-        res = simulate(df, funding_map[sym], z_win, em_win, symbol=sym)
+        res = simulate(df, z_win, em_win, symbol=sym)
         t   = res["trades"]
         holdout_trades.extend(t)
         print_metrics(t, label=sym)

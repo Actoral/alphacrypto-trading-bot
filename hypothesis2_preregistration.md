@@ -59,3 +59,7 @@ imbalance), which is a separate decision.
 ---
 
 ## Results (append only — nothing above this line changes)
+
+### Run 2026-07-10
+
+NO CONFIG QUALIFIES — funding extremes carry no spot-tradable edge at honest costs after walk-forward.
