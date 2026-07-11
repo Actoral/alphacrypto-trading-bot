@@ -195,6 +195,9 @@ def run_grid(data: dict) -> tuple:
 
 
 def _append_result(result_text: str) -> None:
+    if os.environ.get("CRYPTO_QUANT_NO_APPEND", "").strip() in ("1", "true", "yes"):
+        print("  [NO_APPEND] skip pre-reg write (research_replay / MCP)")
+        return
     with open(PREREGISTRATION) as f:
         content = f.read()
     marker = "## Results (append only"

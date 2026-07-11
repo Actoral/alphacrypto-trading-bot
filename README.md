@@ -187,6 +187,11 @@ python export_journal.py
 python paper_blotter.py add --symbol BTC --side note --reason discretionary --note "watching DVOL"
 python paper_blotter.py list
 # Optional alerts: set ALERT_WEBHOOK_URL and/or TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID
+
+# MCP bridge (Grok / any MCP client) — project config: .grok/config.toml
+python mcp_server.py --self-test
+# tools: get_park_status, list_engines, refresh_data, market_state,
+#         export_journal, run_backtest (research_replay default; qualification blocked while parked)
 ```
 
 ---

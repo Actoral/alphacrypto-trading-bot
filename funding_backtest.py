@@ -499,6 +499,9 @@ def main():
 
 
 def _append_result(text: str):
+    if os.environ.get("CRYPTO_QUANT_NO_APPEND", "").strip() in ("1", "true", "yes"):
+        print("  [NO_APPEND] skip pre-reg write (research_replay / MCP)")
+        return
     path = os.path.join(os.path.dirname(__file__), "hypothesis2_preregistration.md")
     with open(path, "a") as f:
         from datetime import date

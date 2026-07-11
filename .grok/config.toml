@@ -1,0 +1,10 @@
+# Project-scoped MCP: crypto quant research lab (non-alpha / parked)
+# Tools: get_park_status, list_engines, refresh_data, market_state,
+#        export_journal, run_backtest
+
+[mcp_servers.crypto_quant]
+command = "/Users/larabia/Desktop/crypto_quant_system/venv/bin/python"
+args = ["/Users/larabia/Desktop/crypto_quant_system/mcp_server.py"]
+enabled = true
+startup_timeout_sec = 45
+tool_timeout_sec = 3600

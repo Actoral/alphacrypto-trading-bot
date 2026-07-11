@@ -170,6 +170,23 @@ python paper_blotter.py add --symbol BTC --side note --reason discretionary --no
 
 **Still deferred:** TradingView/MT bridge until §7/§8 qualifies.
 
+### 6.5 MCP bridge (research lab)
+
+| Item | Path |
+|------|------|
+| Server | `mcp_server.py` (stdio FastMCP) |
+| Project config | `.grok/config.toml` → `[mcp_servers.crypto_quant]` |
+| Tools | `get_park_status`, `list_engines`, `refresh_data`, `market_state`, `export_journal`, `run_backtest` |
+
+**Modes for `run_backtest`:**
+- `research_replay` (default) — diagnostic full-history runs; sets `CRYPTO_QUANT_NO_APPEND=1` so sealed pre-reg files are not rewritten
+- `qualification` — **blocked** while `research_parked: true`
+
+```bash
+python mcp_server.py --self-test
+# Restart Grok session so project MCP is picked up; then: grok mcp list / doctor
+```
+
 ### 6.5 Explicit non-goals (while parked)
 
 - Marketing “AI alpha” or “64% win rate” (that number was an artifact).
